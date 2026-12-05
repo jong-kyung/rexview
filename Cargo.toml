@@ -41,5 +41,6 @@ tempfile = "3.27.0"
 tokio = "1.54.1"
 terminal-colorsaurus = "1.0.3"
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-default-fancy"] }
+unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
 vt100 = "0.18.1"

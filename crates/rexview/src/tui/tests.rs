@@ -175,6 +175,19 @@ fn s_switches_split_and_unified_and_keeps_the_cursors_line() {
 }
 
 #[test]
+fn a_link_is_drawn_again_from_where_its_characters_start() {
+    let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 8, 1));
+    buffer.set_string(0, 0, "한글.", ratatui::style::Style::default());
+    let link = view::ShownLink { x: 0, y: 0, width: 4, to: "https://example.com".into() };
+    let cells: Vec<(u16, String)> = super::link_cells(&buffer, &link)
+        .into_iter()
+        .map(|(x, _, cell)| (x, cell.symbol().to_owned()))
+        .collect();
+    // The second cell of each wide letter isn't drawn over it.
+    assert_eq!(cells, [(0, "한".to_owned()), (2, "글".to_owned())]);
+}
+
+#[test]
 fn a_terminal_with_no_width_or_height_draws_nothing_and_comes_back() {
     // The test backend can't print a buffer with no width, so these frames are only drawn.
     let draw = |app: &mut App, width: u16, height: u16| {
@@ -2346,6 +2359,22 @@ fn text_is_written_under_its_line_in_its_half() {
 
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.drafts.drafts[0].body, "one \ntwo\nthree");
+}
+
+#[test]
+fn the_cursor_follows_an_emoji_with_a_skin_tone_as_one_character() {
+    let mut app = app(DiffStyle::Unified);
+    let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+    move_on(&mut app, SectionKind::Staged, "pub mod b;");
+    press(&mut app, KeyCode::Char('c'));
+    app.paste("👍🏽ok");
+    terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+    let cursor = terminal.get_cursor_position().unwrap();
+    let cells = &terminal.backend().buffer().content;
+    let thumb = cells.iter().position(|cell| cell.symbol() == "👍🏽").unwrap();
+    // Two cells for the thumb and two for "ok".
+    assert_eq!((usize::from(cursor.x), usize::from(cursor.y)), (thumb % 110 + 4, thumb / 110));
 }
 
 #[test]

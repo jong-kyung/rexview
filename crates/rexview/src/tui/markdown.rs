@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use super::text::{sanitize, width, wrap};
 
@@ -229,14 +230,14 @@ impl Writer {
 fn cut(line: &str, cells: usize) -> Vec<String> {
     let mut pieces = vec![String::new()];
     let mut used = 0;
-    for character in line.chars() {
-        let size = character.width().unwrap_or(0);
+    for character in line.graphemes(true) {
+        let size = character.width();
         if used + size > cells && pieces.last().is_some_and(|last| !last.is_empty()) {
             pieces.push(String::new());
             used = 0;
         }
         if let Some(last) = pieces.last_mut() {
-            last.push(character);
+            last.push_str(character);
         }
         used += size;
     }

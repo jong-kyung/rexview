@@ -2,7 +2,8 @@
 //! in terminal cells.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// Replaces tabs and control characters so file content can't move the cursor or
 /// send escape sequences to the terminal.
@@ -40,21 +41,22 @@ pub fn printable(text: &str) -> String {
         .collect()
 }
 
-/// The number of terminal cells `text` takes.
+/// The number of terminal cells `text` takes. Characters joined into one, such as an
+/// emoji with a skin tone, take the cells of one, as ratatui draws them.
 pub fn width(text: &str) -> usize {
-    text.chars().map(|character| character.width().unwrap_or(0)).sum()
+    text.graphemes(true).map(UnicodeWidthStr::width).sum()
 }
 
 /// Cuts `text` to `width` terminal cells and pads it with spaces to exactly that width.
 pub fn fit(text: &str, width: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
-    for character in text.chars() {
-        let cells = character.width().unwrap_or(0);
+    for character in text.graphemes(true) {
+        let cells = character.width();
         if used + cells > width {
             break;
         }
-        out.push(character);
+        out.push_str(character);
         used += cells;
     }
     out.extend(std::iter::repeat_n(' ', width - used));
@@ -84,7 +86,7 @@ pub fn wrap(text: &str, cells: usize) -> Vec<String> {
                 let mut cut = fit(&line, cells).trim_end().len();
                 // A character wider than the whole line still takes a line of its own.
                 if cut == 0 {
-                    cut = line.chars().next().map_or(line.len(), char::len_utf8);
+                    cut = line.graphemes(true).next().map_or(line.len(), str::len);
                 }
                 lines.push(line[..cut].to_owned());
                 line = line[cut..].to_owned();
@@ -108,13 +110,13 @@ pub fn break_lines(text: &str, cells: usize) -> Vec<String> {
     for paragraph in text.split('\n') {
         let mut line = String::new();
         used = 0;
-        for character in sanitize(paragraph).chars() {
-            let cells_of = character.width().unwrap_or(0);
+        for character in sanitize(paragraph).graphemes(true) {
+            let cells_of = character.width();
             if used + cells_of > cells && !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
                 used = 0;
             }
-            line.push(character);
+            line.push_str(character);
             used += cells_of;
         }
         lines.push(line);
@@ -130,17 +132,17 @@ pub fn keep_end(text: &str, cells: usize) -> String {
     if width(text) <= cells {
         return text.to_owned();
     }
-    let mut kept: Vec<char> = Vec::new();
+    let mut kept: Vec<&str> = Vec::new();
     let mut used = 1;
-    for character in text.chars().rev() {
-        let wide = character.width().unwrap_or(0);
+    for character in text.graphemes(true).rev() {
+        let wide = character.width();
         if used + wide > cells {
             break;
         }
         kept.push(character);
         used += wide;
     }
-    std::iter::once('…').chain(kept.into_iter().rev()).collect()
+    std::iter::once("…").chain(kept.into_iter().rev()).collect()
 }
 
 /// Edits a line of text with a key, a plain character typed or Backspace, and says whether
@@ -180,5 +182,19 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("🙂🙃", 1), ["🙂", "🙃"], "a character wider than the line still moves on");
         assert_eq!(width(&sanitize("\tx\u{1b}")), 6);
+    }
+
+    #[test]
+    fn joined_characters_take_the_cells_the_terminal_gives_them() {
+        // A thumb with a skin tone, a family, and a heart drawn as an emoji.
+        let (thumb, family, heart) = ("👍🏽", "👨\u{200d}👩\u{200d}👧", "❤\u{fe0f}");
+        for joined in [thumb, family, heart] {
+            assert_eq!(width(joined), 2, "{joined:?}");
+        }
+        assert_eq!(fit(&format!("{thumb}a"), 4), format!("{thumb}a "));
+        assert_eq!(fit(&format!("{heart}{heart}"), 3), format!("{heart} "));
+        assert_eq!(keep_end(&format!("ab{family}"), 3), format!("…{family}"));
+        assert_eq!(break_lines(&format!("{thumb}{thumb}"), 2), [thumb, thumb, ""]);
+        assert_eq!(wrap(&format!("{thumb}{heart}"), 2), [thumb, heart]);
     }
 }
