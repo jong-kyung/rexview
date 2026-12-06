@@ -851,8 +851,10 @@ fn code_spans(
         {
             style = style.fg(*color);
         }
+        // A match or a change inside joined characters sets all of them apart.
+        let ends = at + grapheme.len();
         if let Some(color) = word
-            && code.changed.get(changed_at).is_some_and(|range| range.contains(&at))
+            && code.changed.get(changed_at).is_some_and(|range| range.start < ends)
         {
             style = style.bg(color);
         }
@@ -860,7 +862,7 @@ fn code_spans(
             found_at += 1;
         }
         if let Some((range, current)) = found.get(found_at)
-            && range.contains(&at)
+            && range.start < ends
         {
             style = match current {
                 true => style.bg(Color::Yellow).fg(Color::Black),
@@ -1211,6 +1213,21 @@ mod tests {
         assert_eq!(text(&code_spans(&line, false, &palette, 8, 0, &[])), "+a👍🏽b   ");
         // Scrolled past the first letter and the thumb, which is the longest line's end.
         assert_eq!(text(&code_spans(&line, false, &palette, 3, 3, &[])), "+b ");
+    }
+
+    #[test]
+    fn a_match_or_change_inside_joined_characters_sets_them_apart() {
+        let family = "👨\u{200d}👩\u{200d}👧";
+        let mut line = code_line(LineKind::Added, &format!("a{family}"));
+        let woman = 1 + family.find('👩').unwrap();
+        let palette = Palette::new(Mode::Dark);
+        let shown = |line: &CodeLine, found: &[(Range<usize>, bool)]| {
+            let spans = code_spans(line, false, &palette, 6, 0, found);
+            spans.into_iter().find(|span| span.content.contains(family)).unwrap().style.bg
+        };
+        assert_eq!(shown(&line, &[(woman..woman + 4, true)]), Some(Color::Yellow));
+        line.changed = vec![woman..woman + 4];
+        assert_eq!(shown(&line, &[]), Some(palette.added_word));
     }
 
     #[test]
