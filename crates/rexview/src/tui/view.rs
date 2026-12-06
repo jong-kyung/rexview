@@ -21,7 +21,7 @@ use crate::agent::Progress;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::highlight::Palette;
+use super::highlight::{LineColors, Palette};
 use super::markdown::Part;
 use super::rows::{CardLine, CodeLine, DiffStyle, Row, card_title, file_title, side_cells};
 use super::search::{Found, Search};
@@ -424,7 +424,6 @@ fn draw_diff(frame: &mut Frame, app: &App, area: Rect) {
 
 /// One diff row drawn `width` cells wide.
 fn row_line(app: &App, row: &Row, width: usize, found: &[(&Found, bool)]) -> Line<'static> {
-    let number_width = app.rows.number_width;
     match row {
         Row::File(index) => file_header(app, *index, width, &on_side(found, None)),
         Row::Section(kind) => {
@@ -440,33 +439,16 @@ fn row_line(app: &App, row: &Row, width: usize, found: &[(&Found, bool)]) -> Lin
             let unit = if *count == 1 { "line" } else { "lines" };
             Line::from(fit(&format!("  ⋯ {count} unmodified {unit}"), width)).dim()
         }
-        Row::Line(line) => unified_line(
-            line,
-            &app.palette,
-            number_width,
-            width,
-            app.scroll_x,
-            &on_side(found, None),
-        ),
+        Row::Line(line) => unified_line(app, line, width, &on_side(found, None)),
         Row::Pair(left, right) => {
             let half = width.saturating_sub(1) / 2;
-            let mut spans = split_side(
-                left.as_ref(),
-                &app.palette,
-                number_width,
-                half,
-                true,
-                app.scroll_x,
-                &on_side(found, Some(true)),
-            );
+            let mut spans = split_side(app, left.as_ref(), half, true, &on_side(found, Some(true)));
             spans.push(Span::raw("│").dim());
             spans.extend(split_side(
+                app,
                 right.as_ref(),
-                &app.palette,
-                number_width,
                 width - half - 1,
                 false,
-                app.scroll_x,
                 &on_side(found, Some(false)),
             ));
             Line::from(spans)
@@ -799,7 +781,7 @@ fn number(value: Option<u32>, width: usize) -> String {
 /// stops at the right edge, so a very long line costs only what fits on screen.
 fn code_spans(
     code: &CodeLine,
-    old_side: bool,
+    colors: &LineColors,
     palette: &Palette,
     width: usize,
     scroll_x: usize,
@@ -816,10 +798,6 @@ fn code_spans(
             Some(palette.deleted_word),
         ),
         LineKind::Context => (' ', None, None, None),
-    };
-    let colors = match (&code.old_colors, old_side) {
-        (Some(old), true) => old,
-        _ => &code.colors,
     };
     let base = line.map_or(Style::new(), |color| Style::new().bg(color));
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -936,39 +914,39 @@ fn on_side(found: &[(&Found, bool)], old_side: Option<bool>) -> Vec<(Range<usize
 }
 
 fn unified_line(
+    app: &App,
     code: &CodeLine,
-    palette: &Palette,
-    number_width: usize,
     width: usize,
-    scroll_x: usize,
     found: &[(Range<usize>, bool)],
 ) -> Line<'static> {
+    let number_width = app.rows.number_width;
     let gutter =
         format!("{} {} ", number(code.line.old, number_width), number(code.line.new, number_width));
     let room = width.saturating_sub(gutter.len());
     let mut spans = vec![Span::raw(gutter).dim()];
-    spans.extend(code_spans(code, false, palette, room, scroll_x, found));
+    let colors = app.colors[code.id].side(false);
+    spans.extend(code_spans(code, colors, &app.palette, room, app.scroll_x, found));
     Line::from(spans)
 }
 
 /// One half of a split row. The old side shows old line numbers, the new side new ones.
 fn split_side(
+    app: &App,
     code: Option<&CodeLine>,
-    palette: &Palette,
-    number_width: usize,
     width: usize,
     old: bool,
-    scroll_x: usize,
     found: &[(Range<usize>, bool)],
 ) -> Vec<Span<'static>> {
     let Some(code) = code else {
         return vec![Span::raw(" ".repeat(width))];
     };
+    let number_width = app.rows.number_width;
     let gutter =
         format!("{} ", number(if old { code.line.old } else { code.line.new }, number_width));
     let room = width.saturating_sub(gutter.len());
     let mut spans = vec![Span::raw(gutter).dim()];
-    spans.extend(code_spans(code, old, palette, room, scroll_x, found));
+    let colors = app.colors[code.id].side(old);
+    spans.extend(code_spans(code, colors, &app.palette, room, app.scroll_x, found));
     spans
 }
 
@@ -1178,8 +1156,7 @@ mod tests {
     fn code_line(kind: LineKind, text: &str) -> CodeLine {
         CodeLine {
             line: DiffLine { kind, old: Some(1), new: Some(1), text: text.to_owned() },
-            colors: Vec::new(),
-            old_colors: None,
+            id: 0,
             changed: Vec::new(),
         }
     }
@@ -1191,14 +1168,15 @@ mod tests {
     #[test]
     fn long_lines_cost_only_what_fits() {
         // A minified line: one color range per two characters.
-        let mut line = code_line(LineKind::Added, &"a;".repeat(10_000));
-        line.colors = (0..10_000).map(|token| (token * 2..token * 2 + 2, Color::Red)).collect();
+        let line = code_line(LineKind::Added, &"a;".repeat(10_000));
+        let colors: LineColors =
+            (0..10_000).map(|token| (token * 2..token * 2 + 2, Color::Red)).collect();
         let palette = Palette::new(Mode::Dark);
         let started = Instant::now();
         for _ in 0..20 {
-            assert_eq!(text(&code_spans(&line, false, &palette, 80, 0, &[])).chars().count(), 80);
+            assert_eq!(text(&code_spans(&line, &colors, &palette, 80, 0, &[])).chars().count(), 80);
             assert_eq!(
-                text(&code_spans(&line, false, &palette, 80, 19_950, &[])).chars().count(),
+                text(&code_spans(&line, &colors, &palette, 80, 19_950, &[])).chars().count(),
                 80
             );
         }
@@ -1210,9 +1188,9 @@ mod tests {
         let line = code_line(LineKind::Added, "a👍🏽b");
         let palette = Palette::new(Mode::Dark);
         // The sign, then the code padded to the width.
-        assert_eq!(text(&code_spans(&line, false, &palette, 8, 0, &[])), "+a👍🏽b   ");
+        assert_eq!(text(&code_spans(&line, &Vec::new(), &palette, 8, 0, &[])), "+a👍🏽b   ");
         // Scrolled past the first letter and the thumb, which is the longest line's end.
-        assert_eq!(text(&code_spans(&line, false, &palette, 3, 3, &[])), "+b ");
+        assert_eq!(text(&code_spans(&line, &Vec::new(), &palette, 3, 3, &[])), "+b ");
     }
 
     #[test]
@@ -1222,7 +1200,7 @@ mod tests {
         let woman = 1 + family.find('👩').unwrap();
         let palette = Palette::new(Mode::Dark);
         let shown = |line: &CodeLine, found: &[(Range<usize>, bool)]| {
-            let spans = code_spans(line, false, &palette, 6, 0, found);
+            let spans = code_spans(line, &Vec::new(), &palette, 6, 0, found);
             spans.into_iter().find(|span| span.content.contains(family)).unwrap().style.bg
         };
         assert_eq!(shown(&line, &[(woman..woman + 4, true)]), Some(Color::Yellow));
@@ -1239,7 +1217,8 @@ mod tests {
     #[test]
     fn carriage_returns_inside_a_line_stay_visible() {
         let palette = Palette::new(Mode::Dark);
-        let spans = code_spans(&code_line(LineKind::Context, "a\rb\r"), false, &palette, 6, 0, &[]);
+        let spans =
+            code_spans(&code_line(LineKind::Context, "a\rb\r"), &Vec::new(), &palette, 6, 0, &[]);
         assert_eq!(text(&spans), " a·b  ");
     }
 }

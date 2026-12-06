@@ -459,28 +459,48 @@ fn help_scrolls_in_short_terminals() {
     assert!(app.quit, "Ctrl-C quits even with the help open");
 }
 
+/// A review of Rust files, each changing one line to `after`.
+fn rust_app(changes: &[(&str, &str)], mode: Mode) -> App {
+    let files = changes
+        .iter()
+        .map(|(path, after)| {
+            let patch = format!("@@ -1 +1 @@\n-let total = price * 2;\n+{after}\n");
+            let id = format!("{path}:unstaged");
+            file(path, FileStatus::Modified, vec![section(&id, SectionKind::Unstaged, &patch)])
+        })
+        .collect();
+    let state = ReviewState { pull_request: None, root: PathBuf::from("/work/rexview"), files };
+    let (label, style, keys) = ("Local changes".into(), DiffStyle::Unified, Keymap::default());
+    App::new(state, label, style, keys, mode, None, Viewed::in_memory())
+}
+
+/// Takes colors from the thread until `came` says they are in.
+fn wait_for_colors(app: &mut App, came: impl Fn(&App) -> bool) {
+    let started = std::time::Instant::now();
+    loop {
+        app.take_colors();
+        if came(app) {
+            return;
+        }
+        assert!(started.elapsed().as_secs() < 10, "the colors never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The ids of `file`'s lines.
+fn line_ids(app: &App, file: usize) -> Vec<usize> {
+    app.code[file].iter().flatten().flat_map(|hunk| &hunk.lines).map(|line| line.id).collect()
+}
+
 #[test]
 fn changed_lines_get_syntax_colors_and_marked_words() {
-    let patch = "@@ -1 +1 @@\n-let total = price * 2;\n+let total = price * quantity;\n";
-    let state = ReviewState {
-        pull_request: None,
-        root: PathBuf::from("/work/rexview"),
-        files: vec![file(
-            "a.rs",
-            FileStatus::Modified,
-            vec![section("a.rs:unstaged", SectionKind::Unstaged, patch)],
-        )],
-    };
-    let mut app = App::new(
-        state,
-        "Local changes".into(),
-        DiffStyle::Unified,
-        Keymap::default(),
-        Mode::Light,
-        None,
-        Viewed::in_memory(),
-    );
+    let mut app = rust_app(&[("a.rs", "let total = price * quantity;")], Mode::Light);
     let mut terminal = Terminal::new(TestBackend::new(90, 8)).unwrap();
+    terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+    let (x, y) = locate(terminal.backend().buffer(), "+let");
+    assert_eq!(terminal.backend().buffer()[(x + 1, y)].fg, ratatui::style::Color::Reset);
+    // The colors come from a thread after the review shows.
+    wait_for_colors(&mut app, |app| app.colors.iter().any(|line| !line.colors.is_empty()));
     terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
     let buffer = terminal.backend().buffer();
     let palette = super::highlight::Palette::new(Mode::Light);
@@ -511,11 +531,57 @@ fn context_lines_keep_each_sides_syntax_colors() {
         FileStatus::Modified,
         vec![section("a.rs:unstaged", SectionKind::Unstaged, patch)],
     )];
-    let code = super::rows::highlight(&files, &super::highlight::Highlighter::new(Mode::Dark));
-    let context = &code[0][0][0].lines[1];
-    let old = context.old_colors.as_ref().expect("the old side differs");
+    let code = super::rows::code(&files);
+    let highlighter = super::highlight::Highlighter::new(Mode::Dark);
+    let colors = super::rows::colors("a.rs", &code[0], &highlighter);
+    assert_eq!(colors.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [0, 1, 2]);
+    let context = &colors[1].1;
+    let old = context.old.as_ref().expect("the old side differs");
     assert_eq!(old.len(), 1, "the old side is one comment color");
     assert!(context.colors.len() > 1, "the new side colors the code");
+}
+
+#[test]
+fn a_theme_switch_colors_the_code_again() {
+    let mut app = rust_app(&[("a.rs", "let total = price * quantity;")], Mode::Dark);
+    wait_for_colors(&mut app, |app| app.colors.iter().all(|line| !line.colors.is_empty()));
+    let dark = app.colors.clone();
+    app.set_mode(Mode::Light);
+    wait_for_colors(&mut app, |app| app.colors != dark);
+}
+
+#[test]
+fn a_reload_keeps_the_colors_of_files_that_didnt_change() {
+    let mut app = rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 1;")], Mode::Dark);
+    wait_for_colors(&mut app, |app| app.colors.iter().all(|line| !line.colors.is_empty()));
+    let mut state = app.state.clone();
+    state.files =
+        rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 2;")], Mode::Dark).state.files;
+    app.reload(state);
+    let colored =
+        |app: &App, file| line_ids(app, file).iter().all(|&id| !app.colors[id].colors.is_empty());
+    assert!(colored(&app, 0), "the unchanged file keeps its colors");
+    assert!(!colored(&app, 1), "the changed file waits for new ones");
+    wait_for_colors(&mut app, |app| colored(app, 1));
+}
+
+#[test]
+fn a_reload_before_the_colors_came_still_colors_every_file() {
+    let mut app = rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 1;")], Mode::Dark);
+    let mut state = app.state.clone();
+    state.files =
+        rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 2;")], Mode::Dark).state.files;
+    app.reload(state);
+    wait_for_colors(&mut app, |app| app.colors.iter().all(|line| !line.colors.is_empty()));
+    // A theme switch the reload comes in the middle of still ends in the new theme.
+    let dark = app.colors.clone();
+    app.set_mode(Mode::Light);
+    let mut state = app.state.clone();
+    state.files =
+        rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 3;")], Mode::Dark).state.files;
+    app.reload(state);
+    let a = line_ids(&app, 0);
+    wait_for_colors(&mut app, |app| a.iter().all(|&id| app.colors[id] != dark[id]));
 }
 
 /// Three stops in two chapters over [`review`]. The second hunk of `src/main.rs` and the

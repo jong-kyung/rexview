@@ -1,7 +1,8 @@
 //! Review state and input handling, kept apart from drawing so it can be tested.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -18,7 +19,7 @@ use super::comments::{self, CommentRef, Draft, Drafts, Thread};
 use super::highlight::{Highlighter, Mode, Palette};
 use super::keys::{Action, Keymap};
 use super::narrative::{self, Outline};
-use super::rows::{self, CardLine, Code, DiffStyle, Row, Rows};
+use super::rows::{self, CardLine, Code, DiffStyle, Row, Rows, SideColors};
 use super::search::{self, Found, Search};
 use super::text;
 use super::text::edit_line;
@@ -157,6 +158,9 @@ pub struct Asked {
     pub started: Instant,
 }
 
+/// A file's index and the colors of its lines by id, as the coloring thread sends them.
+type FileColors = (usize, Vec<(usize, SideColors)>);
+
 pub struct App {
     pub state: ReviewState,
     pub keymap: Keymap,
@@ -164,8 +168,15 @@ pub struct App {
     pub label: String,
     pub style: DiffStyle,
     pub palette: Palette,
-    /// Highlighted hunks, kept so switching styles doesn't highlight again.
-    pub code: Code,
+    /// The hunks, kept so switching styles only regroups them, and shared with the thread
+    /// that colors them.
+    pub code: Arc<Code>,
+    /// The syntax colors of the lines by id, which stay empty until a thread works them
+    /// out, so the review shows at once.
+    pub colors: Vec<SideColors>,
+    /// Whether each file has its colors for the current theme.
+    colored: Vec<bool>,
+    coloring: Option<mpsc::Receiver<FileColors>>,
     pub walkthrough: Option<Walkthrough>,
     pub view: View,
     /// The rows of the view that is showing.
@@ -365,7 +376,8 @@ impl App {
         walkthrough: Option<Walkthrough>,
         mut viewed: Viewed,
     ) -> Self {
-        let code = rows::highlight(&state.files, &Highlighter::new(mode));
+        let code = Arc::new(rows::code(&state.files));
+        let lines = code.iter().flatten().flatten().map(|hunk| hunk.lines.len()).sum();
         let fingerprints: Vec<String> = state.files.iter().map(viewed::fingerprint).collect();
         // GitHub knows which files of a pull request the reviewer has viewed.
         if let Some(on_github) =
@@ -418,6 +430,9 @@ impl App {
             marks,
             folds: Folds::default(),
             code,
+            colors: vec![SideColors::default(); lines],
+            colored: vec![false; state.files.len()],
+            coloring: None,
             palette: Palette::new(mode),
             tree: tree::build(&state.files, &[]),
             search: None,
@@ -478,7 +493,71 @@ impl App {
         if let Some(walkthrough) = walkthrough {
             app.open_walkthrough(walkthrough);
         }
+        app.start_coloring(vec![true; app.state.files.len()]);
         app
+    }
+
+    /// Starts a thread on the syntax colors of the `wanted` files, a file at a time, from
+    /// the one on screen. Colors from an earlier thread stay until new ones replace them.
+    fn start_coloring(&mut self, mut wanted: Vec<bool>) {
+        for (colored, wanted) in self.colored.iter_mut().zip(&wanted) {
+            *colored &= !wanted;
+        }
+        let rows = &self.rows.rows;
+        let on_screen = self.header_of(self.scroll).into_iter().chain(self.scroll..rows.len());
+        let mut order = Vec::new();
+        for row in on_screen.chain(0..self.scroll).map(|at| &rows[at]) {
+            if let Row::File(file) | Row::Card { file, .. } = row
+                && std::mem::take(&mut wanted[*file])
+            {
+                order.push(*file);
+            }
+        }
+        order.extend((0..wanted.len()).filter(|&file| wanted[file]));
+        let paths: Vec<String> = self.state.files.iter().map(|file| file.path.clone()).collect();
+        let (code, mode) = (self.code.clone(), self.mode);
+        let (sender, receiver) = mpsc::channel();
+        // shortcut: a thread no longer wanted stops only once its file is done, which for
+        // a file of many thousand lines holds a second copy of the code; add a flag it
+        // checks per hunk if reloads of such files pile up.
+        std::thread::spawn(move || {
+            let highlighter = Highlighter::new(mode);
+            // The loop draws again at most this often, rather than once per file.
+            let mut woke: Option<Instant> = None;
+            for file in order {
+                // The review that asked for them is gone.
+                let colors = rows::colors(&paths[file], &code[file], &highlighter);
+                if sender.send((file, colors)).is_err() {
+                    return;
+                }
+                if woke.is_none_or(|woke| woke.elapsed() >= Duration::from_millis(33)) {
+                    super::WAKE.notify_one();
+                    woke = Some(Instant::now());
+                }
+            }
+            super::WAKE.notify_one();
+        });
+        self.coloring = Some(receiver);
+    }
+
+    /// The ids of `file`'s lines, which follow one another.
+    fn line_ids(&self, file: usize) -> std::ops::Range<usize> {
+        let mut ids =
+            self.code[file].iter().flatten().flat_map(|hunk| &hunk.lines).map(|line| line.id);
+        let Some(first) = ids.next() else {
+            return 0..0;
+        };
+        first..ids.next_back().unwrap_or(first) + 1
+    }
+
+    /// Takes the syntax colors the thread has worked out so far.
+    pub fn take_colors(&mut self) {
+        for (file, colors) in self.coloring.iter().flat_map(mpsc::Receiver::try_iter) {
+            for (id, colors) in colors {
+                self.colors[id] = colors;
+            }
+            self.colored[file] = true;
+        }
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -486,10 +565,9 @@ impl App {
             return;
         }
         self.mode = mode;
-        // Only the colors change, so the marks, the place, and the search stay as they are.
+        // Only the colors change, so the rows, the place, and the search stay as they are.
         self.palette = Palette::new(mode);
-        self.code = rows::highlight(&self.state.files, &Highlighter::new(mode));
-        self.rebuild_keeping_lines();
+        self.start_coloring(vec![true; self.state.files.len()]);
     }
 
     /// Shows `state`, whose files are the ones on screen, with its new details: a pull
@@ -605,6 +683,32 @@ impl App {
         }
         // A search open through the refresh goes back to its current match.
         next.show_found();
+        // A file that didn't change keeps its colors, so only the changed ones wait for them,
+        // and those still on their way when the reload came.
+        let mut wanted = vec![true; next.state.files.len()];
+        let at: HashMap<&str, usize> = next
+            .state
+            .files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| (file.path.as_str(), at))
+            .collect();
+        for (old, (file, fingerprint)) in
+            self.state.files.iter().zip(&self.fingerprints).enumerate()
+        {
+            let Some(&new) = at.get(file.path.as_str()) else {
+                continue;
+            };
+            let (from, to) = (self.line_ids(old), next.line_ids(new));
+            // The fingerprint leaves out whether a file is binary, which decides its lines.
+            if self.colored[old] && &next.fingerprints[new] == fingerprint && from.len() == to.len()
+            {
+                next.colors[to].clone_from_slice(&self.colors[from]);
+                next.colored[new] = true;
+                wanted[new] = false;
+            }
+        }
+        next.start_coloring(wanted);
         *self = next;
         // A refresh closes the help, which a refused comment may wait for.
         self.write_refused();
@@ -1012,7 +1116,7 @@ impl App {
         self.state
             .files
             .iter()
-            .zip(&self.code)
+            .zip(self.code.iter())
             .map(|(file, code)| search::in_file(&needle, file, code))
             .collect()
     }

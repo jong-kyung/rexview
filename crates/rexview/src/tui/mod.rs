@@ -647,6 +647,7 @@ async fn review(
             session.start_refresh(app);
         }
         session.deliver(app);
+        app.take_colors();
         // Synchronized output shows each frame at once instead of line by line.
         execute!(stdout(), BeginSynchronizedUpdate)?;
         let drawn = terminal.draw(|frame| view::draw(frame, app)).map(|frame| {
