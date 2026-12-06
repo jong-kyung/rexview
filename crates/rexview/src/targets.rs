@@ -23,35 +23,21 @@ pub struct Target {
 
 /// The default branch: the one origin's HEAD names, as the local branch of that name when
 /// there is one, since that is the name a reviewer types, or else the first there is of
-/// the usual names, as rexdiff finds it.
+/// the usual names, as rexdiff finds it. Only branches count, never a tag of such a name.
 async fn default_branch(root: &Path) -> Option<String> {
-    let exists = |name: String| async move {
-        git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
-            .await
-            .then_some(name)
-    };
+    let named = git(root, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+        .await
+        .ok()
+        .map(|name| name.trim().to_owned());
+    let local = named.as_deref().and_then(|name| name.strip_prefix("origin/")).map(str::to_owned);
+    let usual = ["main", "master", "trunk", "origin/main", "origin/master"].map(str::to_owned);
     // A fetch with --prune can remove the branch origin's HEAD names.
-    if let Ok(name) =
-        git(root, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).await
-        && let Some(name) = exists(name.trim().to_owned()).await
-    {
-        let local = name.strip_prefix("origin/").map(str::to_owned);
-        return match local {
-            Some(local)
-                if git_ok(
-                    root,
-                    &["show-ref", "--verify", "--quiet", &format!("refs/heads/{local}")],
-                )
-                .await =>
+    for name in local.into_iter().chain(named).chain(usual) {
+        for prefix in ["refs/heads/", "refs/remotes/"] {
+            if git_ok(root, &["show-ref", "--verify", "--quiet", &format!("{prefix}{name}")]).await
             {
-                Some(local)
+                return Some(name);
             }
-            _ => Some(name),
-        };
-    }
-    for name in ["main", "master", "trunk", "origin/main", "origin/master"] {
-        if let Some(name) = exists(name.to_owned()).await {
-            return Some(name);
         }
     }
     None

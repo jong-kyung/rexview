@@ -100,6 +100,16 @@ fn the_default_branch_is_the_one_origins_head_names_as_a_local_branch_when_there
 }
 
 #[test]
+fn a_tag_named_as_a_usual_default_branch_is_no_default_branch() {
+    let repo = branches();
+    repo.git(&["branch", "-m", "main", "master"]);
+    repo.git(&["tag", "main", "older"]);
+    let (targets, suggested) = listed(&repo);
+    assert_eq!(suggested.as_deref(), Some("master"));
+    assert_eq!(names(&targets), ["", "master", "older"]);
+}
+
+#[test]
 fn outside_a_repository_nothing_is_listed() {
     let outside = tempfile::TempDir::new().unwrap();
     assert!(!rexview_targets(outside.path()).status.success());
