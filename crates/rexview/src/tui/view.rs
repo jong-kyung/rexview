@@ -1226,7 +1226,7 @@ mod tests {
             spans.into_iter().find(|span| span.content.contains(family)).unwrap().style.bg
         };
         assert_eq!(shown(&line, &[(woman..woman + 4, true)]), Some(Color::Yellow));
-        line.changed = vec![woman..woman + 4];
+        line.changed = std::iter::once(woman..woman + 4).collect();
         assert_eq!(shown(&line, &[]), Some(palette.added_word));
     }
 
