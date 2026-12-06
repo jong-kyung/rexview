@@ -771,6 +771,27 @@ mod tests {
 
     use super::*;
 
+    /// Runs the fake gh at `program` in its directory. On Linux a script just written
+    /// can't run while another test's fork still holds it open for writing, so it is tried
+    /// again for a moment.
+    async fn run_fake_gh(
+        program: &Path,
+        args: &[&str],
+        input: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        let (path, root) = (program.to_str().unwrap(), program.parent().unwrap());
+        for _ in 0..100 {
+            match run_gh(path, root, args, input, timeout).await {
+                Err(error) if error.to_string().contains("Text file busy") => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                result => return result,
+            }
+        }
+        panic!("{path} stayed busy")
+    }
+
     #[test]
     fn splits_a_pull_request_diff_by_file() {
         let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n\
@@ -987,15 +1008,10 @@ mod tests {
         std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let started = Instant::now();
-        let error = run_gh(
-            program.to_str().unwrap(),
-            directory.path(),
-            &["repos/o/r/pulls/1"],
-            Some(b"{}"),
-            Duration::from_secs(1),
-        )
-        .await
-        .unwrap_err();
+        let error =
+            run_fake_gh(&program, &["repos/o/r/pulls/1"], Some(b"{}"), Duration::from_secs(1))
+                .await
+                .unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(error.to_string().contains("took longer than 1 seconds"), "{error}");
         // It doesn't run on.
@@ -1017,15 +1033,10 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
-        let error = run_gh(
-            program.to_str().unwrap(),
-            directory.path(),
-            &["repos/o/r/pulls/1/comments"],
-            None,
-            Duration::from_secs(1),
-        )
-        .await
-        .unwrap_err();
+        let error =
+            run_fake_gh(&program, &["repos/o/r/pulls/1/comments"], None, Duration::from_secs(1))
+                .await
+                .unwrap_err();
         assert!(error.to_string().contains("took longer"), "{error}");
         let pid = std::fs::read_to_string(pid).unwrap();
         // The request it started is gone too, after a moment for the signal.
@@ -1069,15 +1080,9 @@ mod tests {
         std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let started = Instant::now();
-        let output = run_gh(
-            program.to_str().unwrap(),
-            directory.path(),
-            &["repos/o/r/pulls/1"],
-            None,
-            Duration::from_secs(5),
-        )
-        .await
-        .unwrap();
+        let output = run_fake_gh(&program, &["repos/o/r/pulls/1"], None, Duration::from_secs(5))
+            .await
+            .unwrap();
         assert_eq!(output, b"{}\n");
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
@@ -1096,13 +1101,7 @@ mod tests {
         std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         // Dropped before gh answers, as when another part of a review fails first.
-        let reading = run_gh(
-            program.to_str().unwrap(),
-            directory.path(),
-            &["repos/o/r/pulls/1"],
-            None,
-            Duration::from_secs(60),
-        );
+        let reading = run_fake_gh(&program, &["repos/o/r/pulls/1"], None, Duration::from_secs(60));
         assert!(tokio::time::timeout(Duration::from_millis(500), reading).await.is_err());
         let pid = std::fs::read_to_string(pid).unwrap();
         std::thread::sleep(Duration::from_millis(200));
