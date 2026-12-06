@@ -195,6 +195,6 @@ mod tests {
         assert_eq!(fit(&format!("{heart}{heart}"), 3), format!("{heart} "));
         assert_eq!(keep_end(&format!("ab{family}"), 3), format!("…{family}"));
         assert_eq!(break_lines(&format!("{thumb}{thumb}"), 2), [thumb, thumb, ""]);
-        assert_eq!(wrap(&format!("{thumb}{heart}"), 2), [thumb, heart]);
+        assert_eq!(wrap(&format!("{thumb}{heart}"), 1), [thumb, heart]);
     }
 }

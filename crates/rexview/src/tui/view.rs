@@ -18,7 +18,8 @@ use super::comments::{CARD_BAR, CommentRef};
 use super::keys::Action;
 use super::narrative::{self, Outline};
 use crate::agent::Progress;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use super::highlight::Palette;
 use super::markdown::Part;
@@ -822,13 +823,13 @@ fn code_spans(
     };
     let base = line.map_or(Style::new(), |color| Style::new().bg(color));
     let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut push = |character: char, style: Style| match spans.last_mut() {
-        Some(span) if span.style == style => span.content.to_mut().push(character),
-        _ => spans.push(Span::styled(character.to_string(), style)),
+    let mut push = |text: &str, style: Style| match spans.last_mut() {
+        Some(span) if span.style == style => span.content.to_mut().push_str(text),
+        _ => spans.push(Span::styled(text.to_owned(), style)),
     };
     let mut used = 0;
     if width > 0 {
-        push(sign, sign_color.map_or(base, |color| base.fg(color)));
+        push(sign.encode_utf8(&mut [0; 4]), sign_color.map_or(base, |color| base.fg(color)));
         used = 1;
     }
 
@@ -837,7 +838,7 @@ fn code_spans(
     let (mut color_at, mut changed_at, mut found_at) = (0, 0, 0);
     let mut skipped = 0;
     let text = code.line.text.strip_suffix('\r').unwrap_or(&code.line.text);
-    'line: for (at, character) in text.char_indices() {
+    'line: for (at, grapheme) in text.grapheme_indices(true) {
         while colors.get(color_at).is_some_and(|(range, _)| range.end <= at) {
             color_at += 1;
         }
@@ -866,14 +867,23 @@ fn code_spans(
                 false => style.add_modifier(Modifier::REVERSED),
             };
         }
-        let (shown, count) = shown(character);
+        // Characters joined into one, such as an emoji with a skin tone, show as one. A tab
+        // or a control character is one of its own, shown as file content is.
+        let mut characters = grapheme.chars();
+        let single = characters.next().filter(|_| characters.next().is_none());
+        let (shown, count) = single.map_or(([' '; 4], 1), shown);
         for shown in &shown[..count] {
-            let cells_wide = shown.width().unwrap_or(0);
+            let mut buffer = [0; 4];
+            let piece = match single {
+                Some(_) => &*shown.encode_utf8(&mut buffer),
+                None => grapheme,
+            };
+            let cells_wide = piece.width();
             if skipped < scroll_x {
                 skipped += cells_wide;
                 // A wide character cut in half leaves a space for its visible half.
                 if skipped > scroll_x && used < width {
-                    push(' ', style);
+                    push(" ", style);
                     used += 1;
                 }
                 continue;
@@ -881,12 +891,12 @@ fn code_spans(
             if used + cells_wide > width {
                 break 'line;
             }
-            push(*shown, style);
+            push(piece, style);
             used += cells_wide;
         }
     }
     for _ in used..width {
-        push(' ', base);
+        push(" ", base);
     }
     spans
 }
@@ -1191,6 +1201,16 @@ mod tests {
             );
         }
         assert!(started.elapsed().as_secs_f64() < 1.0, "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn joined_characters_in_code_take_the_cells_the_terminal_gives_them() {
+        let line = code_line(LineKind::Added, "a👍🏽b");
+        let palette = Palette::new(Mode::Dark);
+        // The sign, then the code padded to the width.
+        assert_eq!(text(&code_spans(&line, false, &palette, 8, 0, &[])), "+a👍🏽b   ");
+        // Scrolled past the first letter and the thumb, which is the longest line's end.
+        assert_eq!(text(&code_spans(&line, false, &palette, 3, 3, &[])), "+b ");
     }
 
     #[test]
