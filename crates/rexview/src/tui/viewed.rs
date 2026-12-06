@@ -179,7 +179,7 @@ impl Viewed {
 
     /// Whether the whole file is viewed, directly or through all of its hunks.
     pub fn file(&self, file: &ChangedFile, fingerprint: &str) -> bool {
-        file_viewed(file, |key| self.marked(key, fingerprint))
+        marks_file(&self.marks, file, fingerprint)
     }
 
     /// Whether these hunks of the file are viewed.
@@ -285,17 +285,12 @@ fn file_mark(file: &ChangedFile, fingerprint: &str, viewed: bool) -> Mark {
     }
 }
 
-/// Whether the whole file is viewed, directly or through all of its hunks, by whether
-/// each key is `marked`.
-fn file_viewed(file: &ChangedFile, marked: impl Fn(&str) -> bool) -> bool {
+/// Whether `marks`, all of them or a file's own as [`Viewed::file_marks`] gives them, make
+/// the whole file viewed, directly or through all of its hunks.
+pub fn marks_file(marks: &FileMarks, file: &ChangedFile, fingerprint: &str) -> bool {
+    let marked = |key: &str| marks.get(key).is_some_and(|marked| marked == fingerprint);
     let hunks = hunk_ids(file);
     marked(&file_key(file)) || (!hunks.is_empty() && hunks.iter().all(|id| marked(&hunk_key(id))))
-}
-
-/// Whether a file's own `marks`, as [`Viewed::file_marks`] gives them, make the whole file
-/// viewed.
-pub fn marks_file(marks: &FileMarks, file: &ChangedFile, fingerprint: &str) -> bool {
-    file_viewed(file, |key| marks.get(key).is_some_and(|marked| marked == fingerprint))
 }
 
 /// Every repository's marks, by its root, as the file keeps them.

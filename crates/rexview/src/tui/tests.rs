@@ -1255,11 +1255,10 @@ fn whole_file_marks_of_a_pull_request_wait_for_github() {
 
     // Marking the staged card, then the unstaged one, marks the whole file.
     let mut app = pull_request_walkthrough_app();
-    let card = lib_card;
-    app.cursor = card(&app, false);
+    app.cursor = lib_card(&app, false);
     press(&mut app, KeyCode::Char('v'));
     assert!(app.viewed_sync.is_empty(), "one card isn't the whole file");
-    app.cursor = card(&app, false);
+    app.cursor = lib_card(&app, false);
     press(&mut app, KeyCode::Char('v'));
     let change = app.viewed_sync.pop().unwrap();
     assert_eq!((change.path.as_str(), change.viewed), ("src/lib.rs", true));
