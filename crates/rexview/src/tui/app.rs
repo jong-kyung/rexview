@@ -383,9 +383,9 @@ impl App {
         if let Some(on_github) =
             state.pull_request.as_ref().and_then(|pull_request| pull_request.viewed.as_ref())
         {
-            for (file, fingerprint) in state.files.iter().zip(&fingerprints) {
-                viewed.set_file(file, fingerprint, on_github.contains(&file.path));
-            }
+            viewed.set_files(state.files.iter().zip(&fingerprints).map(|(file, fingerprint)| {
+                (file, fingerprint.as_str(), on_github.contains(&file.path))
+            }));
         }
         let hunk_ids: Vec<Vec<String>> = state.files.iter().map(viewed::hunk_ids).collect();
         let marks = Marks::new(&viewed, &state.files, &fingerprints, &hunk_ids);
@@ -590,9 +590,10 @@ impl App {
         let pull_request = state.pull_request.as_ref();
         if let Some(on_github) = pull_request.and_then(|pull_request| pull_request.viewed.as_ref())
         {
-            for (file, fingerprint) in state.files.iter().zip(&self.fingerprints) {
-                self.viewed.set_file(file, fingerprint, on_github.contains(&file.path));
-            }
+            let files = state.files.iter().zip(&self.fingerprints);
+            self.viewed.set_files(files.map(|(file, fingerprint)| {
+                (file, fingerprint.as_str(), on_github.contains(&file.path))
+            }));
         }
         self.threads = comments::threads(
             pull_request.map_or(&[][..], |pull_request| &pull_request.comments[..]),
@@ -1749,12 +1750,16 @@ impl App {
     }
 
     /// Puts a file's marks back as GitHub last had them after saving the reviewer's mark
-    /// failed.
+    /// failed. GitHub keeps only whether the whole file is viewed, so card marks made
+    /// since then stay when the file shows as GitHub has it.
     pub fn restore_viewed(&mut self, path: &str, marks: &FileMarks, error: String) {
         if let Some(index) = self.state.files.iter().position(|file| file.path == path) {
-            self.viewed.put_file_marks(&self.state.files[index], marks);
-            self.marks = self.marks();
-            self.rebuild();
+            let (file, fingerprint) = (&self.state.files[index], &self.fingerprints[index]);
+            if viewed::marks_file(marks, file, fingerprint) != self.viewed.file(file, fingerprint) {
+                self.viewed.put_file_marks(file, marks);
+                self.marks = self.marks();
+                self.rebuild();
+            }
         }
         self.viewed_error = Some(format!("Could not sync Viewed for {path} with GitHub: {error}"));
     }
