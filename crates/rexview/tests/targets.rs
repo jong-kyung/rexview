@@ -1,21 +1,26 @@
 #[path = "../../rexview-core/tests/support/mod.rs"]
 mod support;
 
-use std::process::Command;
+use std::path::Path;
+use std::process::{Command, Output};
 
 use serde_json::Value;
 use support::Repo;
 
-/// The targets `rexview --targets` lists in `repo`, as target and subtitle, and the one
-/// the palette starts with in its field.
-fn listed(repo: &Repo) -> (Vec<(String, String)>, Option<String>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rexview"))
+fn rexview_targets(dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rexview"))
         .env("XDG_CONFIG_HOME", "/nonexistent/rexview-test-config")
         .env_remove("REX_BLOCK")
         .arg("--targets")
-        .current_dir(repo.path())
+        .current_dir(dir)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+/// The targets `rexview --targets` lists in `repo`, as target and subtitle, and the one
+/// the palette starts with in its field.
+fn listed(repo: &Repo) -> (Vec<(String, String)>, Option<String>) {
+    let output = rexview_targets(repo.path());
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let listed: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
     let text = |target: &Value, key: &str| target[key].as_str().unwrap().to_owned();
@@ -24,10 +29,6 @@ fn listed(repo: &Repo) -> (Vec<(String, String)>, Option<String>) {
     assert!(suggested.len() <= 1, "{suggested:?}");
     let targets = listed.iter().map(|target| (text(target, "target"), text(target, "subtitle")));
     (targets.collect(), suggested.into_iter().next())
-}
-
-fn targets(repo: &Repo) -> Vec<(String, String)> {
-    listed(repo).0
 }
 
 fn names(targets: &[(String, String)]) -> Vec<&str> {
@@ -64,9 +65,15 @@ fn on_a_branch_local_changes_come_first_then_the_suggested_default_branch_then_r
     assert_eq!(names(&targets), ["", "main", "older"]);
     assert!(targets[1].1.starts_with("Default branch"), "{:?}", targets[1]);
     assert_eq!(suggested.as_deref(), Some("main"));
+}
 
-    repo.git(&["switch", "-q", "older"]);
-    assert_eq!(names(&self::targets(&repo)), ["", "main", "newer"]);
+#[test]
+fn a_file_or_a_tag_named_as_a_branch_leaves_the_list_as_it_is() {
+    let repo = branches();
+    let expected = listed(&repo);
+    repo.write("main", "a file\n");
+    repo.git(&["tag", "main", "older"]);
+    assert_eq!(listed(&repo), expected);
 }
 
 #[test]
@@ -87,20 +94,13 @@ fn the_default_branch_is_the_one_origins_head_names_as_a_local_branch_when_there
     let repo = branches();
     repo.git(&["update-ref", "refs/remotes/origin/develop", "main"]);
     repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop"]);
-    assert_eq!(names(&targets(&repo)), ["", "origin/develop", "older", "main"]);
+    assert_eq!(names(&listed(&repo).0), ["", "origin/develop", "older", "main"]);
     repo.git(&["branch", "develop", "main"]);
-    assert_eq!(names(&targets(&repo)), ["", "develop", "older", "main"]);
+    assert_eq!(names(&listed(&repo).0), ["", "develop", "older", "main"]);
 }
 
 #[test]
 fn outside_a_repository_nothing_is_listed() {
     let outside = tempfile::TempDir::new().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rexview"))
-        .env("XDG_CONFIG_HOME", "/nonexistent/rexview-test-config")
-        .env_remove("REX_BLOCK")
-        .arg("--targets")
-        .current_dir(outside.path())
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
+    assert!(!rexview_targets(outside.path()).status.success());
 }

@@ -67,20 +67,16 @@ pub async fn list(root: &Path) -> Result<Vec<Target>> {
             "for-each-ref",
             "--sort=-committerdate",
             &format!("--count={MAX_BRANCHES}"),
-            "--format=%(refname:short)%00%(committerdate:relative)",
+            // The name without refs/heads/, which a tag of the same name doesn't change.
+            "--format=%(refname:lstrip=2)%00%(committerdate:relative)",
             "refs/heads",
         ],
     )
     .await?;
     // Detached, no branch is checked out.
-    let current = git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await.ok();
-    let current = current.as_deref().map(str::trim);
+    let current = git(root, &["symbolic-ref", "--quiet", "HEAD"]).await.ok();
+    let current = current.as_deref().and_then(|head| head.trim().strip_prefix("refs/heads/"));
     let default = default_branch(root).await;
-    let on_default = |name: &str| {
-        default
-            .as_deref()
-            .is_some_and(|default| default == name || default == format!("origin/{name}"))
-    };
     let branch = |name: &str, when: &str| Target {
         target: name.to_owned(),
         title: name.to_owned(),
@@ -96,9 +92,21 @@ pub async fn list(root: &Path) -> Result<Vec<Target>> {
         suggested: false,
     }];
     if let Some(default) = &default
-        && current.is_some_and(|current| !on_default(current))
+        && current.is_some_and(|current| current != default)
     {
-        let when = git(root, &["log", "-1", "--format=%cr", default]).await?;
+        // Named in full, the branch can't be read as a file or a tag of the same name.
+        let refs = [format!("refs/heads/{default}"), format!("refs/remotes/{default}")];
+        let when = git(
+            root,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--format=%(committerdate:relative)",
+                &refs[0],
+                &refs[1],
+            ],
+        )
+        .await?;
         targets.push(Target {
             subtitle: format!("Default branch, {}", when.trim()),
             suggested: true,

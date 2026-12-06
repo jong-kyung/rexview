@@ -68,7 +68,8 @@ end
 -- The branches rexview lists in cwd, the default branch first when it is the likely
 -- base, or nil when there are none, such as outside a repository.
 local function listed_targets(cwd)
-  if rex.exec == nil or rex.ui.pick == nil then return nil end
+  -- Without the block's directory, the list would be of the directory Rex runs in.
+  if cwd == nil or rex.exec == nil or rex.ui.pick == nil then return nil end
   local r = rex.exec({ BIN, "--targets" }, { cwd = cwd, timeout = 5 })
   if r == nil or not r.ok then return nil end
   local ok, targets = pcall(rex.json.decode, r.stdout)
@@ -76,9 +77,9 @@ local function listed_targets(cwd)
   return targets
 end
 
--- What to review, chosen in the command palette from the branches rexview lists in
--- cwd, or typed: nil when the reviewer cancels, and no words for local changes, which an
--- empty field gives, also when the palette can't ask.
+-- What to review, chosen in the command palette from what rexview lists in cwd, or
+-- typed: nil when the reviewer cancels, and no words for local changes, also when the
+-- palette can't ask.
 local function ask_target(cwd)
   if rex.ui == nil or rex.ui.input == nil then return {} end
   local placeholder = "Local changes, or a commit, a branch, a range, or pr 12"
@@ -87,7 +88,9 @@ local function ask_target(cwd)
   if targets == nil then
     answer, why = rex.ui.input{ title = "Review with rexview", placeholder = placeholder }
   else
-    local items = {}
+    -- The likely base starts in the field, so Return reviews against it, and an empty
+    -- field leaves the local changes, listed first, to Return.
+    local items, value = {}, nil
     for i, target in ipairs(targets) do
       items[i] = {
         id = tostring(i),
@@ -95,11 +98,6 @@ local function ask_target(cwd)
         subtitle = target.subtitle,
         icon = target.icon,
       }
-    end
-    -- The likely base starts in the field, so Return reviews against it, and an empty
-    -- field reviews the local changes.
-    local value = nil
-    for _, target in ipairs(targets) do
       if target.suggested then value = target.target end
     end
     answer, why = rex.ui.pick{
@@ -112,7 +110,10 @@ local function ask_target(cwd)
     if type(answer) == "table" then
       answer = answer.text
     elseif answer ~= nil then
-      answer = targets[tonumber(answer)].target
+      -- A branch's name may hold a quote, which isn't read as a shell would.
+      local target = targets[tonumber(answer)].target
+      if target == "" then return {} end
+      return { target }
     end
   end
   if answer == nil then
