@@ -56,6 +56,11 @@ pub struct Cli {
     #[arg(long, value_name = "BLOCK", hide = true)]
     pub from_block: Option<String>,
 
+    /// Print what Rex's palette offers to review here, as JSON, and exit. Rex's toggle
+    /// runs it.
+    #[arg(long, exclusive = true, hide = true)]
+    pub targets: bool,
+
     /// Print how to write a walkthrough file, with its JSON schema, and exit.
     #[arg(long, exclusive = true)]
     pub walkthrough_guide: bool,
