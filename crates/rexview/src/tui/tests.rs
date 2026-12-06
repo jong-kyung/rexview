@@ -565,6 +565,25 @@ fn a_reload_keeps_the_colors_of_files_that_didnt_change() {
     wait_for_colors(&mut app, |app| colored(app, 1));
 }
 
+#[test]
+fn a_reload_before_the_colors_came_still_colors_every_file() {
+    let mut app = rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 1;")], Mode::Dark);
+    let mut state = app.state.clone();
+    state.files =
+        rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 2;")], Mode::Dark).state.files;
+    app.reload(state);
+    wait_for_colors(&mut app, |app| app.colors.iter().all(|line| !line.colors.is_empty()));
+    // A theme switch the reload comes in the middle of still ends in the new theme.
+    let dark = app.colors.clone();
+    app.set_mode(Mode::Light);
+    let mut state = app.state.clone();
+    state.files =
+        rust_app(&[("a.rs", "let a = 1;"), ("b.rs", "let b = 3;")], Mode::Dark).state.files;
+    app.reload(state);
+    let a = line_ids(&app, 0);
+    wait_for_colors(&mut app, |app| a.iter().all(|&id| app.colors[id] != dark[id]));
+}
+
 /// Three stops in two chapters over [`review`]. The second hunk of `src/main.rs` and the
 /// binary are left out, so they land in support.
 fn walkthrough_app() -> App {

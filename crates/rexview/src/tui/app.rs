@@ -158,6 +158,9 @@ pub struct Asked {
     pub started: Instant,
 }
 
+/// A file's index and the colors of its lines by id, as the coloring thread sends them.
+type FileColors = (usize, Vec<(usize, SideColors)>);
+
 pub struct App {
     pub state: ReviewState,
     pub keymap: Keymap,
@@ -171,7 +174,9 @@ pub struct App {
     /// The syntax colors of the lines by id, which stay empty until a thread works them
     /// out, so the review shows at once.
     pub colors: Vec<SideColors>,
-    coloring: Option<mpsc::Receiver<Vec<(usize, SideColors)>>>,
+    /// Whether each file has its colors for the current theme.
+    colored: Vec<bool>,
+    coloring: Option<mpsc::Receiver<FileColors>>,
     pub walkthrough: Option<Walkthrough>,
     pub view: View,
     /// The rows of the view that is showing.
@@ -426,6 +431,7 @@ impl App {
             folds: Folds::default(),
             code,
             colors: vec![SideColors::default(); lines],
+            colored: vec![false; state.files.len()],
             coloring: None,
             palette: Palette::new(mode),
             tree: tree::build(&state.files, &[]),
@@ -494,6 +500,9 @@ impl App {
     /// Starts a thread on the syntax colors of the `wanted` files, a file at a time, from
     /// the one on screen. Colors from an earlier thread stay until new ones replace them.
     fn start_coloring(&mut self, mut wanted: Vec<bool>) {
+        for (colored, wanted) in self.colored.iter_mut().zip(&wanted) {
+            *colored &= !wanted;
+        }
         let rows = &self.rows.rows;
         let on_screen = self.header_of(self.scroll).into_iter().chain(self.scroll..rows.len());
         let mut order = Vec::new();
@@ -517,7 +526,8 @@ impl App {
             let mut woke: Option<Instant> = None;
             for file in order {
                 // The review that asked for them is gone.
-                if sender.send(rows::colors(&paths[file], &code[file], &highlighter)).is_err() {
+                let colors = rows::colors(&paths[file], &code[file], &highlighter);
+                if sender.send((file, colors)).is_err() {
                     return;
                 }
                 if woke.is_none_or(|woke| woke.elapsed() >= Duration::from_millis(33)) {
@@ -542,10 +552,11 @@ impl App {
 
     /// Takes the syntax colors the thread has worked out so far.
     pub fn take_colors(&mut self) {
-        for colors in self.coloring.iter().flat_map(mpsc::Receiver::try_iter) {
+        for (file, colors) in self.coloring.iter().flat_map(mpsc::Receiver::try_iter) {
             for (id, colors) in colors {
                 self.colors[id] = colors;
             }
+            self.colored[file] = true;
         }
     }
 
@@ -672,7 +683,8 @@ impl App {
         }
         // A search open through the refresh goes back to its current match.
         next.show_found();
-        // A file that didn't change keeps its colors, so only the changed ones wait for them.
+        // A file that didn't change keeps its colors, so only the changed ones wait for them,
+        // and those still on their way when the reload came.
         let mut wanted = vec![true; next.state.files.len()];
         let at: HashMap<&str, usize> = next
             .state
@@ -689,8 +701,10 @@ impl App {
             };
             let (from, to) = (self.line_ids(old), next.line_ids(new));
             // The fingerprint leaves out whether a file is binary, which decides its lines.
-            if &next.fingerprints[new] == fingerprint && from.len() == to.len() {
+            if self.colored[old] && &next.fingerprints[new] == fingerprint && from.len() == to.len()
+            {
                 next.colors[to].clone_from_slice(&self.colors[from]);
+                next.colored[new] = true;
                 wanted[new] = false;
             }
         }
