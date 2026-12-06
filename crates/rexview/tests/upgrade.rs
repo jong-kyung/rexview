@@ -54,7 +54,8 @@ fn upgrade_replaces_rexview_with_the_latest_release() {
     let output = upgrade(&rexview, &server, &[]);
     assert!(output.status.success(), "{output:?}");
     let current = env!("CARGO_PKG_VERSION");
-    assert_eq!(stdout(&output), format!("Upgraded rexview from {current} to 9.9.9.\n"));
+    let upgraded = format!("Upgraded rexview from {current} to 9.9.9.\n");
+    assert_eq!(stdout(&output), upgraded, "{output:?}");
     let version = Command::new(&rexview).arg("--version").output().unwrap();
     assert_eq!(stdout(&version), "rexview 9.9.9\n");
     // Only rexview is left in the directory, with no staged file beside it.
@@ -71,7 +72,8 @@ fn upgrade_installs_the_version_asked_for() {
     let output = upgrade(&rexview, &server, &["v0.0.1"]);
     assert!(output.status.success(), "{output:?}");
     let current = env!("CARGO_PKG_VERSION");
-    assert_eq!(stdout(&output), format!("Downgraded rexview from {current} to 0.0.1.\n"));
+    let downgraded = format!("Downgraded rexview from {current} to 0.0.1.\n");
+    assert_eq!(stdout(&output), downgraded, "{output:?}");
     let version = Command::new(&rexview).arg("--version").output().unwrap();
     assert_eq!(stdout(&version), "rexview 0.0.1\n");
 }
