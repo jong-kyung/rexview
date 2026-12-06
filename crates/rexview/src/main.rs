@@ -7,6 +7,7 @@ mod generation;
 mod install;
 mod rex;
 mod settings;
+mod targets;
 mod tui;
 mod upgrade;
 mod viewed_sync;
@@ -74,6 +75,11 @@ fn upgrade_command(args: &[Option<&str>]) -> Result<()> {
 async fn run(cli: Cli) -> Result<()> {
     if cli.walkthrough_guide {
         print!("{}", include_str!("walkthrough-guide.md"));
+        return Ok(());
+    }
+    if cli.targets {
+        let targets = targets::list(&std::env::current_dir()?).await?;
+        println!("{}", serde_json::to_string(&targets)?);
         return Ok(());
     }
     // Run in a terminal of Rex, the review opens in a pane of its own, as Rex's action

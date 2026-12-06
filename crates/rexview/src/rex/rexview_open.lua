@@ -27,6 +27,13 @@ local function opened()
   return ids
 end
 
+-- Where the program in the block an action runs from is.
+local function cwd_of(ctx)
+  if ctx.block_id == nil then return nil end
+  local p = process(ctx.block_id)
+  return (p.foreground or {}).cwd or (p.child or {}).cwd
+end
+
 -- The words of a target as a shell reads them, so a quoted or escaped path with
 -- spaces stays one word, as in: "/tmp/my repo" or /tmp/my\ repo.
 local function words(text)
@@ -58,19 +65,61 @@ local function words(text)
   return out
 end
 
--- What to review, asked in the command palette: nil when the reviewer cancels,
--- and no words for local changes, also when the palette can't ask.
-local function ask_target()
+-- The branches rexview lists in cwd, the default branch first when it is the likely
+-- base, or nil when there are none, such as outside a repository.
+local function listed_targets(cwd)
+  if rex.exec == nil or rex.ui.pick == nil then return nil end
+  local r = rex.exec({ BIN, "--targets" }, { cwd = cwd, timeout = 5 })
+  if r == nil or not r.ok then return nil end
+  local ok, targets = pcall(rex.json.decode, r.stdout)
+  if not ok or type(targets) ~= "table" or #targets == 0 then return nil end
+  return targets
+end
+
+-- What to review, chosen in the command palette from the branches rexview lists in
+-- cwd, or typed: nil when the reviewer cancels, and no words for local changes, which an
+-- empty field gives, also when the palette can't ask.
+local function ask_target(cwd)
   if rex.ui == nil or rex.ui.input == nil then return {} end
-  local text, why = rex.ui.input{
-    title = "Review with rexview",
-    placeholder = "Local changes, or a commit, a branch, a range, or pr 12",
-  }
-  if text == nil then
+  local placeholder = "Local changes, or a commit, a branch, a range, or pr 12"
+  local targets = listed_targets(cwd)
+  local answer, why
+  if targets == nil then
+    answer, why = rex.ui.input{ title = "Review with rexview", placeholder = placeholder }
+  else
+    local items = {}
+    for i, target in ipairs(targets) do
+      items[i] = {
+        id = tostring(i),
+        title = target.title,
+        subtitle = target.subtitle,
+        icon = target.icon,
+      }
+    end
+    -- The likely base starts in the field, so Return reviews against it, and an empty
+    -- field reviews the local changes.
+    local value = nil
+    for _, target in ipairs(targets) do
+      if target.suggested then value = target.target end
+    end
+    answer, why = rex.ui.pick{
+      title = "Review with rexview",
+      placeholder = placeholder,
+      value = value,
+      items = items,
+      allow_other = true,
+    }
+    if type(answer) == "table" then
+      answer = answer.text
+    elseif answer ~= nil then
+      answer = targets[tonumber(answer)].target
+    end
+  end
+  if answer == nil then
     if why == "cancelled" then return nil end
     return {}
   end
-  return words(text)
+  return words(answer)
 end
 
 local function check_placement(placement)
@@ -97,11 +146,7 @@ end
 -- by_setting lets the walkthrough setting decide on a walkthrough, where the words alone
 -- do otherwise.
 local function open(ctx, opts, words, by_setting)
-  local cwd = opts.cwd
-  if cwd == nil and ctx.block_id ~= nil then
-    local p = process(ctx.block_id)
-    cwd = (p.foreground or {}).cwd or (p.child or {}).cwd
-  end
+  local cwd = opts.cwd or cwd_of(ctx)
   -- rexview opens in this pane rather than asking for another.
   local command = { BIN, "--here" }
   if by_setting then table.insert(command, "--by-setting") end
@@ -198,7 +243,9 @@ return function(settings)
       if args.target ~= nil then
         target = words(args.target)
       else
-        target = ask_target()
+        -- The list is of the repository the review would open in.
+        options.cwd = options.cwd or cwd_of(ctx)
+        target = ask_target(options.cwd)
         if target == nil then return end
       end
       return open(ctx, options, target, true)
