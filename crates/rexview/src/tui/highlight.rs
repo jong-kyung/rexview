@@ -110,12 +110,20 @@ impl Highlighter {
                     return Vec::new();
                 };
                 let mut start = 0;
-                let mut colors = Vec::new();
+                let mut colors: LineColors = Vec::new();
                 for (style, text) in regions {
                     let end = (start + text.len()).min(line.len());
                     if start < end {
                         let color = style.foreground;
-                        colors.push((start..end, Color::Rgb(color.r, color.g, color.b)));
+                        let color = Color::Rgb(color.r, color.g, color.b);
+                        // Neighbors of one color, such as a word and the space after it,
+                        // keep one range.
+                        match colors.last_mut() {
+                            Some((range, last)) if *last == color && range.end == start => {
+                                range.end = end;
+                            }
+                            _ => colors.push((start..end, color)),
+                        }
                     }
                     start += text.len();
                 }

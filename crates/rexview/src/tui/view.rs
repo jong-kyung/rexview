@@ -424,7 +424,6 @@ fn draw_diff(frame: &mut Frame, app: &App, area: Rect) {
 
 /// One diff row drawn `width` cells wide.
 fn row_line(app: &App, row: &Row, width: usize, found: &[(&Found, bool)]) -> Line<'static> {
-    let number_width = app.rows.number_width;
     match row {
         Row::File(index) => file_header(app, *index, width, &on_side(found, None)),
         Row::Section(kind) => {
@@ -440,28 +439,16 @@ fn row_line(app: &App, row: &Row, width: usize, found: &[(&Found, bool)]) -> Lin
             let unit = if *count == 1 { "line" } else { "lines" };
             Line::from(fit(&format!("  ⋯ {count} unmodified {unit}"), width)).dim()
         }
-        Row::Line(line) => {
-            unified_line(app, line, number_width, width, app.scroll_x, &on_side(found, None))
-        }
+        Row::Line(line) => unified_line(app, line, width, &on_side(found, None)),
         Row::Pair(left, right) => {
             let half = width.saturating_sub(1) / 2;
-            let mut spans = split_side(
-                app,
-                left.as_ref(),
-                number_width,
-                half,
-                true,
-                app.scroll_x,
-                &on_side(found, Some(true)),
-            );
+            let mut spans = split_side(app, left.as_ref(), half, true, &on_side(found, Some(true)));
             spans.push(Span::raw("│").dim());
             spans.extend(split_side(
                 app,
                 right.as_ref(),
-                number_width,
                 width - half - 1,
                 false,
-                app.scroll_x,
                 &on_side(found, Some(false)),
             ));
             Line::from(spans)
@@ -929,17 +916,16 @@ fn on_side(found: &[(&Found, bool)], old_side: Option<bool>) -> Vec<(Range<usize
 fn unified_line(
     app: &App,
     code: &CodeLine,
-    number_width: usize,
     width: usize,
-    scroll_x: usize,
     found: &[(Range<usize>, bool)],
 ) -> Line<'static> {
+    let number_width = app.rows.number_width;
     let gutter =
         format!("{} {} ", number(code.line.old, number_width), number(code.line.new, number_width));
     let room = width.saturating_sub(gutter.len());
     let mut spans = vec![Span::raw(gutter).dim()];
     let colors = app.colors[code.id].side(false);
-    spans.extend(code_spans(code, colors, &app.palette, room, scroll_x, found));
+    spans.extend(code_spans(code, colors, &app.palette, room, app.scroll_x, found));
     Line::from(spans)
 }
 
@@ -947,21 +933,20 @@ fn unified_line(
 fn split_side(
     app: &App,
     code: Option<&CodeLine>,
-    number_width: usize,
     width: usize,
     old: bool,
-    scroll_x: usize,
     found: &[(Range<usize>, bool)],
 ) -> Vec<Span<'static>> {
     let Some(code) = code else {
         return vec![Span::raw(" ".repeat(width))];
     };
+    let number_width = app.rows.number_width;
     let gutter =
         format!("{} ", number(if old { code.line.old } else { code.line.new }, number_width));
     let room = width.saturating_sub(gutter.len());
     let mut spans = vec![Span::raw(gutter).dim()];
     let colors = app.colors[code.id].side(old);
-    spans.extend(code_spans(code, colors, &app.palette, room, scroll_x, found));
+    spans.extend(code_spans(code, colors, &app.palette, room, app.scroll_x, found));
     spans
 }
 

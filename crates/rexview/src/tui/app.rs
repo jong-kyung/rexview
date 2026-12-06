@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -487,63 +487,66 @@ impl App {
         if let Some(walkthrough) = walkthrough {
             app.open_walkthrough(walkthrough);
         }
-        app.start_coloring();
+        app.start_coloring(vec![true; app.state.files.len()]);
         app
     }
 
-    /// Starts a thread on the syntax colors, a file at a time, from the first file the
-    /// view shows. Colors from an earlier thread stay until new ones replace them.
-    fn start_coloring(&mut self) {
-        let mut order: Vec<usize> = Vec::new();
-        for row in &self.rows.rows {
+    /// Starts a thread on the syntax colors of the `wanted` files, a file at a time, from
+    /// the one on screen. Colors from an earlier thread stay until new ones replace them.
+    fn start_coloring(&mut self, mut wanted: Vec<bool>) {
+        let rows = &self.rows.rows;
+        let on_screen = self.header_of(self.scroll).into_iter().chain(self.scroll..rows.len());
+        let mut order = Vec::new();
+        for row in on_screen.chain(0..self.scroll).map(|at| &rows[at]) {
             if let Row::File(file) | Row::Card { file, .. } = row
-                && !order.contains(file)
+                && std::mem::take(&mut wanted[*file])
             {
                 order.push(*file);
             }
         }
-        let rest: Vec<usize> =
-            (0..self.state.files.len()).filter(|file| !order.contains(file)).collect();
-        order.extend(rest);
+        order.extend((0..wanted.len()).filter(|&file| wanted[file]));
         let paths: Vec<String> = self.state.files.iter().map(|file| file.path.clone()).collect();
         let (code, mode) = (self.code.clone(), self.mode);
         let (sender, receiver) = mpsc::channel();
+        // shortcut: a thread no longer wanted stops only once its file is done, which for
+        // a file of many thousand lines holds a second copy of the code; add a flag it
+        // checks per hunk if reloads of such files pile up.
         std::thread::spawn(move || {
             let highlighter = Highlighter::new(mode);
+            // The loop draws again at most this often, rather than once per file.
+            let mut woke: Option<Instant> = None;
             for file in order {
                 // The review that asked for them is gone.
                 if sender.send(rows::colors(&paths[file], &code[file], &highlighter)).is_err() {
                     return;
                 }
-                super::WAKE.notify_one();
+                if woke.is_none_or(|woke| woke.elapsed() >= Duration::from_millis(33)) {
+                    super::WAKE.notify_one();
+                    woke = Some(Instant::now());
+                }
             }
+            super::WAKE.notify_one();
         });
         self.coloring = Some(receiver);
     }
 
-    /// Takes the syntax colors the thread has worked out so far, and says whether there
-    /// were any.
-    pub fn take_colors(&mut self) -> bool {
-        let Some(coloring) = &self.coloring else {
-            return false;
+    /// The ids of `file`'s lines, which follow one another.
+    fn line_ids(&self, file: usize) -> std::ops::Range<usize> {
+        let mut ids =
+            self.code[file].iter().flatten().flat_map(|hunk| &hunk.lines).map(|line| line.id);
+        let Some(first) = ids.next() else {
+            return 0..0;
         };
-        let mut taken = false;
-        loop {
-            match coloring.try_recv() {
-                Ok(colors) => {
-                    for (id, colors) in colors {
-                        self.colors[id] = colors;
-                    }
-                    taken = true;
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.coloring = None;
-                    break;
-                }
+        first..ids.next_back().unwrap_or(first) + 1
+    }
+
+    /// Takes the syntax colors the thread has worked out so far.
+    pub fn take_colors(&mut self) {
+        for colors in self.coloring.iter().flat_map(mpsc::Receiver::try_iter) {
+            for (id, colors) in colors {
+                self.colors[id] = colors;
             }
         }
-        taken
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -553,7 +556,7 @@ impl App {
         self.mode = mode;
         // Only the colors change, so the rows, the place, and the search stay as they are.
         self.palette = Palette::new(mode);
-        self.start_coloring();
+        self.start_coloring(vec![true; self.state.files.len()]);
     }
 
     /// Shows `state`, whose files are the ones on screen, with its new details: a pull
@@ -669,6 +672,29 @@ impl App {
         }
         // A search open through the refresh goes back to its current match.
         next.show_found();
+        // A file that didn't change keeps its colors, so only the changed ones wait for them.
+        let mut wanted = vec![true; next.state.files.len()];
+        let at: HashMap<&str, usize> = next
+            .state
+            .files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| (file.path.as_str(), at))
+            .collect();
+        for (old, (file, fingerprint)) in
+            self.state.files.iter().zip(&self.fingerprints).enumerate()
+        {
+            let Some(&new) = at.get(file.path.as_str()) else {
+                continue;
+            };
+            let (from, to) = (self.line_ids(old), next.line_ids(new));
+            // The fingerprint leaves out whether a file is binary, which decides its lines.
+            if &next.fingerprints[new] == fingerprint && from.len() == to.len() {
+                next.colors[to].clone_from_slice(&self.colors[from]);
+                wanted[new] = false;
+            }
+        }
+        next.start_coloring(wanted);
         *self = next;
         // A refresh closes the help, which a refused comment may wait for.
         self.write_refused();
