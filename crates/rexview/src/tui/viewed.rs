@@ -179,9 +179,7 @@ impl Viewed {
 
     /// Whether the whole file is viewed, directly or through all of its hunks.
     pub fn file(&self, file: &ChangedFile, fingerprint: &str) -> bool {
-        let hunks = hunk_ids(file);
-        self.marked(&file_key(file), fingerprint)
-            || (!hunks.is_empty() && hunks.iter().all(|id| self.marked(&hunk_key(id), fingerprint)))
+        file_viewed(file, |key| self.marked(key, fingerprint))
     }
 
     /// Whether these hunks of the file are viewed.
@@ -207,21 +205,22 @@ impl Viewed {
         });
     }
 
-    /// Marks or unmarks the whole file, as GitHub has it.
-    pub fn set_file(&mut self, file: &ChangedFile, fingerprint: &str, viewed: bool) {
-        if self.file(file, fingerprint) != viewed {
-            self.toggle_file(file, fingerprint);
-        }
+    /// Marks or unmarks whole files, as GitHub has them, with one save for all.
+    pub fn set_files<'a>(
+        &mut self,
+        files: impl IntoIterator<Item = (&'a ChangedFile, &'a str, bool)>,
+    ) {
+        let marks: Vec<Mark> = files
+            .into_iter()
+            .filter(|(file, fingerprint, viewed)| self.file(file, fingerprint) != *viewed)
+            .map(|(file, fingerprint, viewed)| file_mark(file, fingerprint, viewed))
+            .collect();
+        self.mark_all(marks);
     }
 
     pub fn toggle_file(&mut self, file: &ChangedFile, fingerprint: &str) {
         let viewed = !self.file(file, fingerprint);
-        self.mark(Mark::File {
-            file: file_key(file),
-            hunks: hunk_ids(file).iter().map(|id| hunk_key(id)).collect(),
-            fingerprint: fingerprint.to_owned(),
-            viewed,
-        });
+        self.mark(file_mark(file, fingerprint, viewed));
     }
 
     /// Marks or unmarks some hunks of a file.
@@ -236,17 +235,26 @@ impl Viewed {
         });
     }
 
-    /// Makes `mark` here, and then, with any that failed before, to the repository's
-    /// marks as the file has them now, so the marks another rexview saved stay. This rexview
-    /// keeps its own marks rather than taking the file's, which another review of the
-    /// repository may have marked against other fingerprints, and whose changes would
-    /// then reach GitHub as if the reviewer had made them. Viewed marks are a
-    /// convenience, so marks that can't be saved only wait for the next save, and are
-    /// lost for later runs if none works.
     fn mark(&mut self, mark: Mark) {
-        mark.apply(&mut self.marks);
+        self.mark_all(vec![mark]);
+    }
+
+    /// Makes `marks` here, and then, with any that failed before, to the repository's
+    /// marks as the file has them now, in one save, so the marks another rexview saved
+    /// stay. This rexview keeps its own marks rather than taking the file's, which another
+    /// review of the repository may have marked against other fingerprints, and whose
+    /// changes would then reach GitHub as if the reviewer had made them. Viewed marks are
+    /// a convenience, so marks that can't be saved only wait for the next save, and are
+    /// lost for later runs if none works.
+    fn mark_all(&mut self, marks: Vec<Mark>) {
+        if marks.is_empty() {
+            return;
+        }
+        for mark in &marks {
+            mark.apply(&mut self.marks);
+        }
         let Some(path) = &self.store else { return };
-        self.pending.push(mark);
+        self.pending.extend(marks);
         let (root, pending) = (&self.root, &self.pending);
         let saved = store::update(path, |all: &mut AllMarks| {
             let marks = all.entry(root.clone()).or_default();
@@ -265,6 +273,29 @@ impl Viewed {
             Err(problem) => self.problem = Some(problem),
         }
     }
+}
+
+/// The mark that marks or unmarks the whole file.
+fn file_mark(file: &ChangedFile, fingerprint: &str, viewed: bool) -> Mark {
+    Mark::File {
+        file: file_key(file),
+        hunks: hunk_ids(file).iter().map(|id| hunk_key(id)).collect(),
+        fingerprint: fingerprint.to_owned(),
+        viewed,
+    }
+}
+
+/// Whether the whole file is viewed, directly or through all of its hunks, by whether
+/// each key is `marked`.
+fn file_viewed(file: &ChangedFile, marked: impl Fn(&str) -> bool) -> bool {
+    let hunks = hunk_ids(file);
+    marked(&file_key(file)) || (!hunks.is_empty() && hunks.iter().all(|id| marked(&hunk_key(id))))
+}
+
+/// Whether a file's own `marks`, as [`Viewed::file_marks`] gives them, make the whole file
+/// viewed.
+pub fn marks_file(marks: &FileMarks, file: &ChangedFile, fingerprint: &str) -> bool {
+    file_viewed(file, |key| marks.get(key).is_some_and(|marked| marked == fingerprint))
 }
 
 /// Every repository's marks, by its root, as the file keeps them.
@@ -429,6 +460,31 @@ mod tests {
             Viewed::load(Some(store.clone()), Path::new("/repo/one")).file(&file, &fingerprint)
         );
         assert!(!Viewed::load(Some(store), Path::new("/repo/three")).file(&file, &fingerprint));
+    }
+
+    #[test]
+    fn marks_from_github_for_many_files_are_all_saved() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = directory.path().join("viewed.json");
+        let files: Vec<ChangedFile> = ["a.rs", "b.rs", "c.rs"]
+            .into_iter()
+            .map(|path| ChangedFile { path: path.into(), ..file(TWO_HUNKS) })
+            .collect();
+        let fingerprints: Vec<String> = files.iter().map(fingerprint).collect();
+        let mut viewed = Viewed::load(Some(store.clone()), Path::new("/repo"));
+        viewed.toggle_file(&files[2], &fingerprints[2]);
+        let on_github = [true, true, false];
+        viewed.set_files(
+            files
+                .iter()
+                .zip(&fingerprints)
+                .zip(on_github)
+                .map(|((file, print), on)| (file, print.as_str(), on)),
+        );
+        let saved = Viewed::load(Some(store), Path::new("/repo"));
+        let shown: Vec<bool> =
+            files.iter().zip(&fingerprints).map(|(file, print)| saved.file(file, print)).collect();
+        assert_eq!(shown, on_github);
     }
 
     #[test]

@@ -1208,14 +1208,11 @@ fn a_long_label_is_cut_with_room_before_the_style() {
     assert!(top.contains("… split"), "{top}");
 }
 
-#[test]
-fn whole_file_marks_of_a_pull_request_wait_for_github() {
+/// [`walkthrough_app`] as a pull request, at its second stop, whose two cards hold
+/// `src/lib.rs`'s staged and unstaged hunks.
+fn pull_request_walkthrough_app() -> App {
     use rexview_core::repo::pull_request::PullRequest;
     use rexview_core::source::PullRequestRef;
-    let mut app = app(DiffStyle::Unified);
-    press(&mut app, KeyCode::Char('v'));
-    assert!(app.viewed_sync.is_empty(), "a local review has nothing to sync");
-
     let mut app = walkthrough_app();
     app.state.pull_request = Some(PullRequest {
         reference: PullRequestRef { owner: "o".into(), repo: "r".into(), number: 7 },
@@ -1228,16 +1225,37 @@ fn whole_file_marks_of_a_pull_request_wait_for_github() {
         comments: Vec::new(),
     });
     render(&mut app, 110, 40);
-    // The second stop holds both hunks of src/lib.rs, staged and unstaged. Marking the
-    // staged card, then the unstaged one, marks the whole file.
     press(&mut app, KeyCode::Char('n'));
-    let card = |app: &App, viewed: bool| {
-        (app.cursor..app.rows.rows.len())
-            .find(|&row| {
-                matches!(app.rows.rows[row], super::rows::Row::Card { file: 1, viewed: shown, .. } if shown == viewed)
-            })
-            .unwrap()
-    };
+    app
+}
+
+/// The first card of `src/lib.rs` from the cursor down that is `viewed` or not.
+fn lib_card(app: &App, viewed: bool) -> usize {
+    (app.cursor..app.rows.rows.len())
+        .find(|&row| {
+            matches!(app.rows.rows[row], Row::Card { file: 1, viewed: shown, .. } if shown == viewed)
+        })
+        .unwrap()
+}
+
+/// Whether each card of `src/lib.rs` shows as viewed.
+fn lib_cards(app: &App) -> Vec<bool> {
+    let cards = app.rows.rows.iter().filter_map(|row| match row {
+        Row::Card { file: 1, viewed, .. } => Some(*viewed),
+        _ => None,
+    });
+    cards.collect()
+}
+
+#[test]
+fn whole_file_marks_of_a_pull_request_wait_for_github() {
+    let mut app = app(DiffStyle::Unified);
+    press(&mut app, KeyCode::Char('v'));
+    assert!(app.viewed_sync.is_empty(), "a local review has nothing to sync");
+
+    // Marking the staged card, then the unstaged one, marks the whole file.
+    let mut app = pull_request_walkthrough_app();
+    let card = lib_card;
     app.cursor = card(&app, false);
     press(&mut app, KeyCode::Char('v'));
     assert!(app.viewed_sync.is_empty(), "one card isn't the whole file");
@@ -1249,20 +1267,33 @@ fn whole_file_marks_of_a_pull_request_wait_for_github() {
     // GitHub refuses, so the file goes back to its one marked card.
     app.restore_viewed("src/lib.rs", &change.before, "Resource not accessible".into());
     assert!(!app.marks.files[1] && app.viewed_sync.is_empty(), "undoing isn't sent back");
-    let cards: Vec<bool> = app
-        .rows
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            super::rows::Row::Card { file: 1, viewed, .. } => Some(*viewed),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(cards, [true, false], "the staged card stays marked");
+    assert_eq!(lib_cards(&app), [true, false], "the staged card stays marked");
     assert_eq!(
         app.viewed_error.as_deref(),
         Some("Could not sync Viewed for src/lib.rs with GitHub: Resource not accessible")
     );
+}
+
+#[test]
+fn a_failed_mark_keeps_the_card_marks_made_meanwhile_when_github_agrees_with_them() {
+    let mut app = pull_request_walkthrough_app();
+    app.cursor = lib_card(&app, false);
+    press(&mut app, KeyCode::Char('v'));
+    app.cursor = lib_card(&app, false);
+    press(&mut app, KeyCode::Char('v'));
+    let viewed = app.viewed_sync.pop().unwrap();
+    // While GitHub is asked to mark the file, the staged card is unmarked again.
+    app.cursor = 0;
+    app.cursor = lib_card(&app, true);
+    press(&mut app, KeyCode::Char('v'));
+    let unviewed = app.viewed_sync.pop().unwrap();
+    assert!(viewed.viewed && !unviewed.viewed);
+    assert_eq!(lib_cards(&app), [false, true]);
+
+    // Both fail, so GitHub has the file unviewed, as the screen does.
+    app.restore_viewed("src/lib.rs", &viewed.before, "Resource not accessible".into());
+    assert_eq!(lib_cards(&app), [false, true], "the unstaged card stays marked");
+    assert!(app.viewed_error.is_some());
 }
 
 /// Moves the cursor to `row` with the keys, so the selection follows it.
