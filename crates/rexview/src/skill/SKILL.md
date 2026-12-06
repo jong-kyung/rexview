@@ -25,6 +25,6 @@ Write the walkthrough yourself, since you hold the conversation that produced th
    rexview --walkthrough-file $TMPDIR/rexview-walkthrough-<id>.json --check [target] /path/to/repository
    ```
 
-   When a hunk id doesn't resolve, the check fails and lists the diff's real ids. Fix the document and check it again until it says every hunk id resolves.
+   When the document doesn't fit the diff, the check fails and says why, and lists the diff's real ids when a hunk id doesn't resolve. Fix the document and check it again until it says every hunk id resolves.
 
 {open}
