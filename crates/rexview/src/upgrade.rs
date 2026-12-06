@@ -154,7 +154,8 @@ pub fn upgrade(version: Option<&str>, check: bool) -> Result<()> {
         return Ok(());
     }
     replace(&agent, &release, &version, &running.file)?;
-    println!("Replaced rexview {current} with {version}.");
+    let direction = if version > current { "Upgraded" } else { "Downgraded" };
+    println!("{direction} rexview from {current} to {version}.");
     Ok(())
 }
 
