@@ -650,11 +650,7 @@ async fn review(
         // Synchronized output shows each frame at once instead of line by line.
         execute!(stdout(), BeginSynchronizedUpdate)?;
         let drawn = terminal.draw(|frame| view::draw(frame, app)).map(|frame| {
-            let cells = |link: &view::ShownLink| -> Cells {
-                (link.x..link.x.saturating_add(link.width))
-                    .filter_map(|x| Some((x, link.y, frame.buffer.cell((x, link.y))?.clone())))
-                    .collect()
-            };
+            let cells = |link: &view::ShownLink| link_cells(frame.buffer, link);
             let unlinked: Vec<_> = session.linked.iter().flat_map(cells).collect();
             let linked: Vec<_> =
                 app.links.iter().map(|link| (cells(link), link.to.clone())).collect();
@@ -733,6 +729,21 @@ fn paste_in_rex(outgoing: &app::Outgoing, in_rex: &app::InRex, root: &Path) -> D
 
 /// Cells of a frame, by where they are.
 type Cells = Vec<(u16, u16, Cell)>;
+
+/// The cells `link` covers where a character starts. The cells a wide one hides hold a
+/// space, which drawn again would cover its second half.
+fn link_cells(buffer: &ratatui::buffer::Buffer, link: &view::ShownLink) -> Cells {
+    let mut cells = Vec::new();
+    let mut x = link.x;
+    while x < link.x.saturating_add(link.width)
+        && let Some(cell) = buffer.cell((x, link.y))
+    {
+        cells.push((x, link.y, cell.clone()));
+        let cells_wide = unicode_width::UnicodeWidthStr::width(cell.symbol()).max(1);
+        x = x.saturating_add(u16::try_from(cells_wide).unwrap_or(u16::MAX));
+    }
+    cells
+}
 
 /// Makes the links on screen open when clicked, with OSC 8, by writing their cells again
 /// within a link. ratatui only writes cells that change, so the last frame's links are
