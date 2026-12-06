@@ -198,11 +198,11 @@ impl Viewed {
 
     /// Replaces the file's own marks with `marks`.
     pub fn put_file_marks(&mut self, file: &ChangedFile, marks: &FileMarks) {
-        self.mark(Mark::Put {
+        self.mark([Mark::Put {
             file: file_key(file),
             hunks: hunk_ids(file).iter().map(|id| hunk_key(id)).collect(),
             marks: marks.clone(),
-        });
+        }]);
     }
 
     /// Marks or unmarks whole files, as GitHub has them, with one save for all.
@@ -210,33 +210,30 @@ impl Viewed {
         &mut self,
         files: impl IntoIterator<Item = (&'a ChangedFile, &'a str, bool)>,
     ) {
+        // Worked out from the marks before any of them is made.
         let marks: Vec<Mark> = files
             .into_iter()
             .filter(|(file, fingerprint, viewed)| self.file(file, fingerprint) != *viewed)
             .map(|(file, fingerprint, viewed)| file_mark(file, fingerprint, viewed))
             .collect();
-        self.mark_all(marks);
+        self.mark(marks);
     }
 
     pub fn toggle_file(&mut self, file: &ChangedFile, fingerprint: &str) {
         let viewed = !self.file(file, fingerprint);
-        self.mark(file_mark(file, fingerprint, viewed));
+        self.mark([file_mark(file, fingerprint, viewed)]);
     }
 
     /// Marks or unmarks some hunks of a file.
     pub fn toggle_hunks(&mut self, file: &ChangedFile, fingerprint: &str, ids: &[String]) {
         let viewed = !self.hunks(file, fingerprint, ids);
-        self.mark(Mark::Hunks {
+        self.mark([Mark::Hunks {
             file: file_key(file),
             all: hunk_ids(file).iter().map(|id| hunk_key(id)).collect(),
             hunks: ids.iter().map(|id| hunk_key(id)).collect(),
             fingerprint: fingerprint.to_owned(),
             viewed,
-        });
-    }
-
-    fn mark(&mut self, mark: Mark) {
-        self.mark_all(vec![mark]);
+        }]);
     }
 
     /// Makes `marks` here, and then, with any that failed before, to the repository's
@@ -246,7 +243,8 @@ impl Viewed {
     /// changes would then reach GitHub as if the reviewer had made them. Viewed marks are
     /// a convenience, so marks that can't be saved only wait for the next save, and are
     /// lost for later runs if none works.
-    fn mark_all(&mut self, marks: Vec<Mark>) {
+    fn mark(&mut self, marks: impl IntoIterator<Item = Mark>) {
+        let marks: Vec<Mark> = marks.into_iter().collect();
         if marks.is_empty() {
             return;
         }
