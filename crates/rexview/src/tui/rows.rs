@@ -109,17 +109,33 @@ pub enum CardLine {
     Gap,
 }
 
-/// A hunk line with its syntax colors and the words that changed against its pair.
+/// A hunk line with the words that changed against its pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeLine {
     pub line: DiffLine,
+    /// Where the line's syntax colors are among all the review's lines.
+    pub id: usize,
+    /// Byte ranges of `line.text` that differ from the paired line.
+    pub changed: Vec<Range<usize>>,
+}
+
+/// The syntax colors of one line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SideColors {
     /// Colors on the new side, or on the old side for a deleted line.
     pub colors: LineColors,
     /// Colors of a context line on the old side when they differ, such as a line the
     /// change moved out of a block comment.
-    pub old_colors: Option<LineColors>,
-    /// Byte ranges of `line.text` that differ from the paired line.
-    pub changed: Vec<Range<usize>>,
+    pub old: Option<LineColors>,
+}
+
+impl SideColors {
+    pub fn side(&self, old_side: bool) -> &LineColors {
+        match (&self.old, old_side) {
+            (Some(old), true) => old,
+            _ => &self.colors,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,16 +145,17 @@ pub struct Hunk {
     pub lines: Vec<CodeLine>,
 }
 
-/// The hunks of every section by file and section, highlighted once so switching
-/// styles only regroups rows. Sections without text have no hunks.
+/// The hunks of every section by file and section, read once so switching styles only
+/// regroups rows. Sections without text have no hunks.
 pub type Code = Vec<Vec<Vec<Hunk>>>;
 
 fn has_text(section: &Section) -> bool {
     section.load_state == LoadState::Ready && !section.binary
 }
 
-// shortcut: highlights every hunk up front; highlight on demand if large reviews open slowly.
-pub fn highlight(files: &[ChangedFile], highlighter: &Highlighter) -> Code {
+/// The hunks of `files`, with each line numbered in order from 0.
+pub fn code(files: &[ChangedFile]) -> Code {
+    let mut next = 0;
     files
         .iter()
         .map(|file| {
@@ -150,7 +167,7 @@ pub fn highlight(files: &[ChangedFile], highlighter: &Highlighter) -> Code {
                         .into_iter()
                         .map(|hunk| Hunk {
                             range: hunk.range,
-                            lines: code_lines(&file.path, hunk.lines(), highlighter),
+                            lines: code_lines(hunk.lines(), &mut next),
                             header: hunk.header,
                         })
                         .collect(),
@@ -160,32 +177,13 @@ pub fn highlight(files: &[ChangedFile], highlighter: &Highlighter) -> Code {
         .collect()
 }
 
-/// Colors each side of a hunk as continuous text, so multi-line constructs keep their
-/// colors, and marks changed words between each deleted line and its added pair.
-fn code_lines(path: &str, lines: Vec<DiffLine>, highlighter: &Highlighter) -> Vec<CodeLine> {
-    let old_side =
-        lines.iter().filter(|line| line.kind != LineKind::Added).map(|line| line.text.as_str());
-    let new_side =
-        lines.iter().filter(|line| line.kind != LineKind::Deleted).map(|line| line.text.as_str());
-    let mut old_colors = highlighter.lines(path, old_side).into_iter();
-    let mut new_colors = highlighter.lines(path, new_side).into_iter();
+/// Marks changed words between each deleted line and its added pair.
+fn code_lines(lines: Vec<DiffLine>, next: &mut usize) -> Vec<CodeLine> {
     let mut code: Vec<CodeLine> = lines
         .into_iter()
         .map(|line| {
-            let (colors, old) = match line.kind {
-                LineKind::Deleted => (old_colors.next(), None),
-                LineKind::Added => (new_colors.next(), None),
-                LineKind::Context => {
-                    let (old, new) = (old_colors.next(), new_colors.next());
-                    (new.clone(), old.filter(|old| Some(old) != new.as_ref()))
-                }
-            };
-            CodeLine {
-                line,
-                colors: colors.unwrap_or_default(),
-                old_colors: old,
-                changed: Vec::new(),
-            }
+            *next += 1;
+            CodeLine { line, id: *next - 1, changed: Vec::new() }
         })
         .collect();
     for (deleted, added) in pairs(&code) {
@@ -194,6 +192,35 @@ fn code_lines(path: &str, lines: Vec<DiffLine>, highlighter: &Highlighter) -> Ve
         code[added].changed = new;
     }
     code
+}
+
+/// The syntax colors of a file's lines by their ids. Each side of a hunk is colored as
+/// continuous text, so multi-line constructs keep their colors.
+pub fn colors(
+    path: &str,
+    sections: &[Vec<Hunk>],
+    highlighter: &Highlighter,
+) -> Vec<(usize, SideColors)> {
+    let mut out = Vec::new();
+    for lines in sections.iter().flatten().map(|hunk| &hunk.lines) {
+        let side = |skipped: LineKind| {
+            let text = lines.iter().filter(|code| code.line.kind != skipped);
+            highlighter.lines(path, text.map(|code| code.line.text.as_str())).into_iter()
+        };
+        let (mut old_colors, mut new_colors) = (side(LineKind::Added), side(LineKind::Deleted));
+        for code in lines {
+            let (colors, old) = match code.line.kind {
+                LineKind::Deleted => (old_colors.next(), None),
+                LineKind::Added => (new_colors.next(), None),
+                LineKind::Context => {
+                    let (old, new) = (old_colors.next(), new_colors.next());
+                    (new.clone(), old.filter(|old| Some(old) != new.as_ref()))
+                }
+            };
+            out.push((code.id, SideColors { colors: colors.unwrap_or_default(), old }));
+        }
+    }
+    out
 }
 
 /// Pairs each deleted line with the added line at the same place in the run that

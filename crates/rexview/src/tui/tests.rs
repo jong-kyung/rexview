@@ -482,6 +482,15 @@ fn changed_lines_get_syntax_colors_and_marked_words() {
     );
     let mut terminal = Terminal::new(TestBackend::new(90, 8)).unwrap();
     terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
+    let (x, y) = locate(terminal.backend().buffer(), "+let");
+    assert_eq!(terminal.backend().buffer()[(x + 1, y)].fg, ratatui::style::Color::Reset);
+    // The colors come from a thread after the review shows.
+    let started = std::time::Instant::now();
+    while !app.take_colors() {
+        assert!(started.elapsed().as_secs() < 10, "the colors never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    terminal.draw(|frame| view::draw(frame, &mut app)).unwrap();
     let buffer = terminal.backend().buffer();
     let palette = super::highlight::Palette::new(Mode::Light);
 
@@ -511,9 +520,12 @@ fn context_lines_keep_each_sides_syntax_colors() {
         FileStatus::Modified,
         vec![section("a.rs:unstaged", SectionKind::Unstaged, patch)],
     )];
-    let code = super::rows::highlight(&files, &super::highlight::Highlighter::new(Mode::Dark));
-    let context = &code[0][0][0].lines[1];
-    let old = context.old_colors.as_ref().expect("the old side differs");
+    let code = super::rows::code(&files);
+    let highlighter = super::highlight::Highlighter::new(Mode::Dark);
+    let colors = super::rows::colors("a.rs", &code[0], &highlighter);
+    let (id, context) = &colors[1];
+    assert_eq!(*id, code[0][0][0].lines[1].id);
+    let old = context.old.as_ref().expect("the old side differs");
     assert_eq!(old.len(), 1, "the old side is one comment color");
     assert!(context.colors.len() > 1, "the new side colors the code");
 }

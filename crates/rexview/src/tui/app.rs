@@ -1,6 +1,7 @@
 //! Review state and input handling, kept apart from drawing so it can be tested.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use ratatui::crossterm::event::{
@@ -18,7 +19,7 @@ use super::comments::{self, CommentRef, Draft, Drafts, Thread};
 use super::highlight::{Highlighter, Mode, Palette};
 use super::keys::{Action, Keymap};
 use super::narrative::{self, Outline};
-use super::rows::{self, CardLine, Code, DiffStyle, Row, Rows};
+use super::rows::{self, CardLine, Code, DiffStyle, Row, Rows, SideColors};
 use super::search::{self, Found, Search};
 use super::text;
 use super::text::edit_line;
@@ -164,8 +165,13 @@ pub struct App {
     pub label: String,
     pub style: DiffStyle,
     pub palette: Palette,
-    /// Highlighted hunks, kept so switching styles doesn't highlight again.
-    pub code: Code,
+    /// The hunks, kept so switching styles only regroups them, and shared with the thread
+    /// that colors them.
+    pub code: Arc<Code>,
+    /// The syntax colors of the lines by id, which stay empty until a thread works them
+    /// out, so the review shows at once.
+    pub colors: Vec<SideColors>,
+    coloring: Option<mpsc::Receiver<Vec<(usize, SideColors)>>>,
     pub walkthrough: Option<Walkthrough>,
     pub view: View,
     /// The rows of the view that is showing.
@@ -365,7 +371,8 @@ impl App {
         walkthrough: Option<Walkthrough>,
         mut viewed: Viewed,
     ) -> Self {
-        let code = rows::highlight(&state.files, &Highlighter::new(mode));
+        let code = Arc::new(rows::code(&state.files));
+        let lines = code.iter().flatten().flatten().map(|hunk| hunk.lines.len()).sum();
         let fingerprints: Vec<String> = state.files.iter().map(viewed::fingerprint).collect();
         // GitHub knows which files of a pull request the reviewer has viewed.
         if let Some(on_github) =
@@ -418,6 +425,8 @@ impl App {
             marks,
             folds: Folds::default(),
             code,
+            colors: vec![SideColors::default(); lines],
+            coloring: None,
             palette: Palette::new(mode),
             tree: tree::build(&state.files, &[]),
             search: None,
@@ -478,7 +487,63 @@ impl App {
         if let Some(walkthrough) = walkthrough {
             app.open_walkthrough(walkthrough);
         }
+        app.start_coloring();
         app
+    }
+
+    /// Starts a thread on the syntax colors, a file at a time, from the first file the
+    /// view shows. Colors from an earlier thread stay until new ones replace them.
+    fn start_coloring(&mut self) {
+        let mut order: Vec<usize> = Vec::new();
+        for row in &self.rows.rows {
+            if let Row::File(file) | Row::Card { file, .. } = row
+                && !order.contains(file)
+            {
+                order.push(*file);
+            }
+        }
+        let rest: Vec<usize> =
+            (0..self.state.files.len()).filter(|file| !order.contains(file)).collect();
+        order.extend(rest);
+        let paths: Vec<String> = self.state.files.iter().map(|file| file.path.clone()).collect();
+        let (code, mode) = (self.code.clone(), self.mode);
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let highlighter = Highlighter::new(mode);
+            for file in order {
+                // The review that asked for them is gone.
+                if sender.send(rows::colors(&paths[file], &code[file], &highlighter)).is_err() {
+                    return;
+                }
+                super::WAKE.notify_one();
+            }
+        });
+        self.coloring = Some(receiver);
+    }
+
+    /// Takes the syntax colors the thread has worked out so far, and says whether there
+    /// were any.
+    pub fn take_colors(&mut self) -> bool {
+        let Some(coloring) = &self.coloring else {
+            return false;
+        };
+        let mut taken = false;
+        loop {
+            match coloring.try_recv() {
+                Ok(colors) => {
+                    for (id, colors) in colors {
+                        self.colors[id] = colors;
+                    }
+                    taken = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.coloring = None;
+                    break;
+                }
+            }
+        }
+        taken
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -486,10 +551,9 @@ impl App {
             return;
         }
         self.mode = mode;
-        // Only the colors change, so the marks, the place, and the search stay as they are.
+        // Only the colors change, so the rows, the place, and the search stay as they are.
         self.palette = Palette::new(mode);
-        self.code = rows::highlight(&self.state.files, &Highlighter::new(mode));
-        self.rebuild_keeping_lines();
+        self.start_coloring();
     }
 
     /// Shows `state`, whose files are the ones on screen, with its new details: a pull
@@ -1012,7 +1076,7 @@ impl App {
         self.state
             .files
             .iter()
-            .zip(&self.code)
+            .zip(self.code.iter())
             .map(|(file, code)| search::in_file(&needle, file, code))
             .collect()
     }
