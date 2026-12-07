@@ -77,15 +77,20 @@ rex.action{
         return { block = b.block_id, opened = false }
       end
     end
-    local opened = must(rex.session.new_layer{
-      bounds = { 0.15, 0.1, 0.7, 0.8 },
-      layout = rex.layout.block{
-        flavor = TERM .. ".shell",
-        label = SETTINGS,
-        options = { command = { args.program, "settings", args.path } },
-      },
-      focus = true,
-    })
+    -- interactive gives the settings the PATH of the reviewer's terminals, where they
+    -- find the agents, and a Rex too old to know it refuses it.
+    local function layer(interactive)
+      return rex.session.new_layer{
+        bounds = { 0.15, 0.1, 0.7, 0.8 },
+        layout = rex.layout.block{
+          flavor = TERM .. ".shell",
+          label = SETTINGS,
+          options = { command = { args.program, "settings", args.path }, interactive = interactive },
+        },
+        focus = true,
+      }
+    end
+    local opened = layer(true) or must(layer(nil))
     return { block = opened.block_ids[1], opened = true }
   end,
 }

@@ -101,8 +101,12 @@ async fn run(cli: Cli) -> Result<()> {
     let location = config::location();
     let config = location.as_deref().map(config::load).transpose()?.unwrap_or_default();
     let options = Options { show_whitespace: config.show_whitespace };
-    let walkthrough =
-        cli.writes_walkthrough(&config, || agent::Agent::any_available(agent::available));
+    let agent_available = || agent::Agent::any_available(agent::available);
+    let walkthrough = cli.writes_walkthrough(&config, agent_available);
+    let notice = cli.misses_agent(&config, agent_available).then(|| {
+        "No walkthrough, since Codex, Claude Code, and pi aren't on this terminal's PATH."
+            .to_owned()
+    });
     let (state, source) = if walkthrough {
         read_walkthrough_state(&target.repo, target.source.as_ref(), options).await?
     } else {
@@ -160,6 +164,7 @@ async fn run(cli: Cli) -> Result<()> {
         config_path: location,
         overrides: tui::Overrides { agent: cli.agent, model: cli.model, effort: cli.effort },
         settings,
+        notice,
     };
     tui::run(review, setup, keymap, narrative, viewed, watcher).await
 }

@@ -80,7 +80,7 @@ The mouse wheel scrolls the view and keeps the cursor on screen, and a click mov
 
 `rexview -w` asks an agent to write a walkthrough of what you review. Without a target it covers the local changes, or the last commit when there are none, and it works the same with any other target. The diff shows while the agent works, and the walkthrough replaces it when it is ready.
 
-A review that Rex's key or Toggle rexview opens gets a walkthrough without `-w`, unless the `walkthrough` setting is `false` or no agent is installed.
+A review that Rex's key or Toggle rexview opens gets a walkthrough without `-w`, unless the `walkthrough` setting is `false` or no agent is installed, which the review then says.
 
 The agent is the one the settings choose, Codex, Claude Code, or `pi`. When they choose none, it is the first of those that is installed, in that order, or Codex when none is, and the one in use must be logged in. rexview looks for each on `PATH`, for `codex` also inside Codex.app or ChatGPT.app, and for `pi` also in `~/.pi/agent/bin`, or the `bin` of `PI_CODING_AGENT_DIR`, where Pi's installer puts it. It sends the agent the diff with its tools turned off, or with Codex in a read-only sandbox, so the agent answers from the diff. These options change the agent for one run:
 
@@ -150,7 +150,7 @@ A local review takes comments too, which stay in rexview until it quits. Write t
 
 ## Opening rexview in Rex
 
-`rexview install` adds an action to Rex that opens rexview in a pane split from the focused one, with shift+cmd+r, and closes it again with the same key. It asks what to review in the command palette, which lists the local changes and the repository's branches, the most recent first, and takes a commit, a range, or `pr 12` typed in its place. On a branch other than the default one, the default branch, such as `main`, starts in the field, so Return reviews the branch against it, and an empty field opens the local changes. Typed words are read as a shell reads them, so `"/tmp/my repo"` stays one path. The review starts in the directory of the focused terminal. When the palette can't ask, it opens the local changes. A rexview that fails within a minute, such as outside a repository, keeps its terminal open so the error can be read.
+`rexview install` adds an action to Rex that opens rexview in a pane split from the focused one, with shift+cmd+r, and closes it again with the same key. It asks what to review in the command palette, which lists the local changes and the repository's branches, the most recent first, and takes a commit, a range, or `pr 12` typed in its place. On a branch other than the default one, the default branch, such as `main`, starts in the field, so Return reviews the branch against it, and an empty field opens the local changes. Typed words are read as a shell reads them, so `"/tmp/my repo"` stays one path. The review starts in the directory of the focused terminal, with the environment your terminals have, such as the `PATH` that `~/.zshrc` sets, so it finds the agents they find. When the palette can't ask, it opens the local changes. A rexview that fails within a minute, such as outside a repository, keeps its terminal open so the error can be read.
 
 The install writes `rexview.lua` and `rexview_open.lua` beside Rex's `init.lua`, adds `require("rexview")` to `init.lua`, and reloads Rex's configuration. `rexview.lua` holds the settings, which a second install keeps:
 
