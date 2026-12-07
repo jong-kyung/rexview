@@ -1,5 +1,8 @@
 # rexview
 
+> [!IMPORTANT]
+> rexview is becoming Codiff's terminal mode. Its code is now part of [Codiff](https://github.com/nkzw-tech/codiff), and the terminal mode is on its way to Codiff's releases. Until it ships there, keep using rexview here, which keeps getting bug fixes. Once it does, rexview's last release will help you move your settings and Rex setup to Codiff.
+
 rexview is a terminal diff viewer for [Rex](https://www.superlogical.com/rex). It shows Git changes as a file tree beside a split or unified diff, and it can ask an LLM agent to write a narrative walkthrough that explains the changes in order.
 
 ![rexview opened with shift+cmd+r beside Pi in Rex, where a comment on the walkthrough goes to Pi with m and Pi changes the code](https://raw.githubusercontent.com/jong-kyung/rexview/main/docs/demo.gif)
