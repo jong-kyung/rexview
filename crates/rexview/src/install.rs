@@ -21,6 +21,8 @@ const ACTION_LUA: &str = include_str!("rex/rexview_open.lua");
 /// How the files rexview writes start, which tells them from files someone else wrote.
 const SETTINGS_MARK: &str = "-- \"rexview install\" wrote this file.";
 const ACTION_MARK: &str = "-- rexview writes this file.";
+/// How the action's line that names the rexview it runs starts.
+const BIN_LINE: &str = "local BIN = ";
 const SKILL: &str = include_str!("skill/SKILL.md");
 const SKILL_OPEN: &str = include_str!("skill/open.md");
 const SKILL_OPEN_IN_REX: &str = include_str!("skill/open-rex.md");
@@ -45,7 +47,7 @@ fn is_our_skill(text: &str) -> bool {
     [SKILL_MARK, BETA4_SKILL_MARK].iter().any(|mark| text.contains(mark))
 }
 
-fn installed_in_rex() -> Result<bool> {
+pub fn installed_in_rex() -> Result<bool> {
     Ok(read(&beside(&init_path()?, ACTION))?.starts_with(ACTION_MARK))
 }
 
@@ -229,7 +231,7 @@ pub fn install() -> Result<()> {
     std::fs::create_dir_all(directory)
         .with_context(|| format!("Could not create {}", directory.display()))?;
 
-    let code = action_code(&format!("local BIN = {}", quote(&bin.to_string_lossy())));
+    let code = action_code(&format!("{BIN_LINE}{}", quote(&bin.to_string_lossy())));
     write(&action, &code)?;
     println!("wrote {}", action.display());
 
@@ -268,11 +270,10 @@ fn action_code(bin: &str) -> String {
 pub fn refresh() -> Result<()> {
     let action = beside(&init_path()?, ACTION);
     let text = read(&action)?;
-    // Missing, or the reviewer's own.
-    if text.is_empty() || !ours(&text, ACTION_MARK) {
+    if !text.starts_with(ACTION_MARK) {
         return Ok(());
     }
-    let Some(bin) = text.lines().find(|line| line.starts_with("local BIN = ")) else {
+    let Some(bin) = text.lines().find(|line| line.starts_with(BIN_LINE)) else {
         return Ok(());
     };
     let code = action_code(bin);

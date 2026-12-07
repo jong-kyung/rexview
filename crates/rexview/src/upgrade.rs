@@ -12,7 +12,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::install::{Origin, running};
+use crate::install::{Origin, installed_in_rex, running};
 
 /// rexview's releases on GitHub, which `REXVIEW_RELEASES_URL` can replace.
 const RELEASES: &str = "https://api.github.com/repos/jong-kyung/rexview/releases";
@@ -156,12 +156,15 @@ pub fn upgrade(version: Option<&str>, check: bool) -> Result<()> {
     replace(&agent, &release, &version, &running.file)?;
     let direction = if version > current { "Upgraded" } else { "Downgraded" };
     println!("{direction} rexview from {current} to {version}.");
-    // The new rexview has Rex's action as it goes with it, and an older one can't do this.
+    // The new rexview has Rex's action as it goes with it. An older one can't be asked
+    // to, but its install writes its own.
     if version > current {
         let refreshed = Command::new(&running.file).args(["install", "--refresh"]).status();
         if !refreshed.is_ok_and(|status| status.success()) {
             eprintln!("Run `rexview install` to bring Rex's action up to date.");
         }
+    } else if installed_in_rex().unwrap_or(false) {
+        eprintln!("Run `rexview install` to bring Rex's action back to rexview {version}.");
     }
     Ok(())
 }

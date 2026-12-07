@@ -108,11 +108,12 @@ fn a_refresh_brings_rexs_action_up_to_date_and_leaves_anything_else_alone() {
     assert_eq!(read(&action), refreshed);
     assert_eq!(reloads().matches("config reload").count(), 1);
 
-    // A file of the reviewer's own stays as it is.
-    std::fs::write(&action, "-- mine\n").unwrap();
+    // A file of the reviewer's own stays as it is, even one that names a rexview.
+    let mine = "-- mine\nlocal BIN = \"/mine\"\n";
+    std::fs::write(&action, mine).unwrap();
     let output = rexview(config.path(), &rex, &["install", "--refresh"]);
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(read(&action), "-- mine\n");
+    assert_eq!(read(&action), mine);
 }
 
 /// Runs rexview with `REX_CONFIG` at `init` itself.
