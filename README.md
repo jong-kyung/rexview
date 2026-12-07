@@ -1,7 +1,7 @@
 # rexview
 
 > [!IMPORTANT]
-> rexview is now Codiff's terminal review. Install [Codiff](https://github.com/nkzw-tech/codiff) and run `codiff --tui` to review in the terminal, or `codiff setup rex` to open it from Rex with shift+cmd+r. New work happens in Codiff, and rexview keeps getting bug fixes for now.
+> rexview is now Codiff's terminal review. Install [Codiff](https://github.com/nkzw-tech/codiff) and run `codiff --tui` to review in the terminal, or `codiff setup rex` to open it from Rex with `shift+cmd+r`. Both take that key, so run `rexview uninstall` first, or `rexview implode` to remove rexview entirely. New work happens in Codiff, and rexview keeps getting bug fixes for now.
 
 rexview is a terminal diff viewer for [Rex](https://www.superlogical.com/rex). It shows Git changes as a file tree beside a split or unified diff, and it can ask an LLM agent to write a narrative walkthrough that explains the changes in order.
 
