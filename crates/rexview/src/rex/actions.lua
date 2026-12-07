@@ -77,12 +77,14 @@ rex.action{
         return { block = b.block_id, opened = false }
       end
     end
+    -- interactive gives the settings the PATH of the reviewer's terminals, where they
+    -- find the agents.
     local opened = must(rex.session.new_layer{
       bounds = { 0.15, 0.1, 0.7, 0.8 },
       layout = rex.layout.block{
         flavor = TERM .. ".shell",
         label = SETTINGS,
-        options = { command = { args.program, "settings", args.path } },
+        options = { command = { args.program, "settings", args.path }, interactive = true },
       },
       focus = true,
     })

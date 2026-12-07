@@ -103,6 +103,9 @@ async fn run(cli: Cli) -> Result<()> {
     let options = Options { show_whitespace: config.show_whitespace };
     let walkthrough =
         cli.writes_walkthrough(&config, || agent::Agent::any_available(agent::available));
+    let notice = (cli.setting_asks(&config) && !walkthrough).then(|| {
+        "No walkthrough, since rexview finds none of Codex, Claude Code, and pi.".to_owned()
+    });
     let (state, source) = if walkthrough {
         read_walkthrough_state(&target.repo, target.source.as_ref(), options).await?
     } else {
@@ -160,6 +163,7 @@ async fn run(cli: Cli) -> Result<()> {
         config_path: location,
         overrides: tui::Overrides { agent: cli.agent, model: cli.model, effort: cli.effort },
         settings,
+        notice,
     };
     tui::run(review, setup, keymap, narrative, viewed, watcher).await
 }

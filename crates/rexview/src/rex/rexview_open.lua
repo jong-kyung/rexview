@@ -15,13 +15,19 @@ local function process(id)
   return must(rex.block.call(TERM, "process", { block_id = id }))
 end
 
--- The blocks this action opened that still run rexview.
+-- The shells a block runs rexview through, which are in front while their interactive
+-- startup files run, before rexview starts.
+local SHELLS = { zsh = true, bash = true, fish = true, sh = true, dash = true, nu = true }
+
+-- The blocks this action opened that run rexview, or still start it.
 local function opened()
   local ids = {}
   for _, b in ipairs(must(rex.session.list_blocks{}).blocks or {}) do
     if b.creator_name == TERM and b.label == LABEL then
       local fg = process(b.block_id).foreground
-      if fg ~= nil and fg.name == "rexview" then table.insert(ids, b.block_id) end
+      if fg ~= nil and (fg.name == "rexview" or SHELLS[fg.name]) then
+        table.insert(ids, b.block_id)
+      end
     end
   end
   return ids
@@ -160,15 +166,19 @@ local function open(ctx, opts, words, by_setting)
     table.insert(command, arg)
   end
   for _, word in ipairs(words) do table.insert(command, word) end
-  -- The shell flavor gives rexview the login environment, such as EDITOR and PATH.
-  -- A rexview that fails within a minute, such as outside a repository, leaves
+  -- The shell flavor gives rexview the environment of the reviewer's terminals, such as
+  -- EDITOR and the PATH the agents are on, which interactive takes from ~/.zshrc and the
+  -- like too. A rexview that fails within a minute, such as outside a repository, leaves
   -- its terminal open, so the error can be read.
+  -- A Rex too old to know interactive passes it over, as it does any option it doesn't
+  -- know.
   local node = rex.layout.block{
     flavor = TERM .. ".shell",
     label = LABEL,
     options = {
       command = command,
       cwd = cwd,
+      interactive = true,
       exit = { quick_exit_threshold_ms = 60000 },
     },
   }

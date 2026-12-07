@@ -82,6 +82,8 @@ pub struct Setup {
     pub config_path: Option<PathBuf>,
     pub overrides: Overrides,
     pub settings: Settings,
+    /// What the first screen says, such as why it has no walkthrough.
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -105,7 +107,7 @@ pub async fn run(
     viewed: viewed::Viewed,
     watcher: Option<Watcher>,
 ) -> Result<()> {
-    let Setup { config, config_path, overrides, settings } = setup;
+    let Setup { config, config_path, overrides, settings, notice } = setup;
     let Review { state, source, label, from_block } = review;
     let style = config.diff_style;
     // Ask before raw mode starts, so the terminal's answer isn't read as keys.
@@ -120,7 +122,7 @@ pub async fn run(
     let (result, failed) = match capture_input() {
         Ok(()) => {
             let mut app = App::new(state, label, style, keymap, mode, None, viewed);
-            app.notice = app.keymap.left_off();
+            app.notice = app.keymap.left_off().or(notice);
             app.can_regenerate = matches!(narrative, Narrative::Agent(_));
             app.comments_prefix = config.review_comments_prefix.clone();
             app.author = author(&app.state.root).await;
