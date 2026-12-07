@@ -16,12 +16,27 @@ fn copy_rexview(dir: &Path, path: &str) -> PathBuf {
     copy
 }
 
+/// Whether the rexview a release installed was run to bring Rex's action up to date, as
+/// it notes beside `rexview`'s directory.
+fn refreshed(rexview: &Path) -> bool {
+    let calls = rexview.parent().unwrap().with_file_name("calls");
+    std::fs::read_to_string(calls).unwrap_or_default().lines().any(|ran| ran == "install --refresh")
+}
+
+/// Rex's configuration file for the install at `rexview`, beside its directory.
+fn rex_config(rexview: &Path) -> PathBuf {
+    rexview.parent().unwrap().with_file_name("rex").join("init.lua")
+}
+
 fn upgrade(rexview: &Path, server: &Server, args: &[&str]) -> Output {
     let mut command = Command::new(rexview);
     command
         .arg("upgrade")
         .args(args)
-        .env("REXVIEW_RELEASES_URL", format!("{}/releases", server.url));
+        .env("REXVIEW_RELEASES_URL", format!("{}/releases", server.url))
+        .env("REXVIEW_TEST_CALLS", rexview.parent().unwrap().with_file_name("calls"))
+        // Rex's configuration of the test's own, rather than the machine's.
+        .env("REX_CONFIG", rex_config(rexview));
     // On Linux a copy just written can't run while another test's fork still holds it
     // open for writing, so it is tried again for a moment.
     for _ in 0..100 {
@@ -56,6 +71,8 @@ fn upgrade_replaces_rexview_with_the_latest_release() {
     let current = env!("CARGO_PKG_VERSION");
     let upgraded = format!("Upgraded rexview from {current} to 9.9.9.\n");
     assert_eq!(stdout(&output), upgraded, "{output:?}");
+    // The new rexview brings Rex's action up to date, which this one can't know.
+    assert!(refreshed(&rexview));
     let version = Command::new(&rexview).arg("--version").output().unwrap();
     assert_eq!(stdout(&version), "rexview 9.9.9\n");
     // Only rexview is left in the directory, with no staged file beside it.
@@ -69,11 +86,19 @@ fn upgrade_installs_the_version_asked_for() {
     serve_release(&server, "0.0.1", false, None);
     let dir = TempDir::new().unwrap();
     let rexview = copy_rexview(dir.path(), "bin/rexview");
+    // rexview is in Rex, whose action the older rexview's install would write.
+    let action = rex_config(&rexview).with_file_name("rexview_open.lua");
+    std::fs::create_dir_all(action.parent().unwrap()).unwrap();
+    std::fs::write(&action, "-- rexview writes this file.\nlocal BIN = \"/rexview\"\n").unwrap();
     let output = upgrade(&rexview, &server, &["v0.0.1"]);
     assert!(output.status.success(), "{output:?}");
     let current = env!("CARGO_PKG_VERSION");
     let downgraded = format!("Downgraded rexview from {current} to 0.0.1.\n");
     assert_eq!(stdout(&output), downgraded, "{output:?}");
+    // An older rexview has no way to bring Rex's action to its own, so the reviewer is told.
+    assert!(!refreshed(&rexview));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Run `rexview install`"), "{stderr}");
     let version = Command::new(&rexview).arg("--version").output().unwrap();
     assert_eq!(stdout(&version), "rexview 0.0.1\n");
 }

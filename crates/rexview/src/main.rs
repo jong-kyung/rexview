@@ -29,6 +29,8 @@ async fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let ran = match args.iter().map(|arg| arg.to_str()).collect::<Vec<_>>()[..] {
         [Some("install")] => install::install(),
+        // An upgrade runs it with the rexview it installed.
+        [Some("install"), Some("--refresh")] => install::refresh(),
         [Some("uninstall")] => install::uninstall(),
         [Some("skill")] => install::skill(),
         [Some("skill"), Some("--remove")] => install::remove_skill_command(),

@@ -75,6 +75,47 @@ fn install_keeps_the_settings_and_uninstall_removes_everything() {
     assert!(!config.path().join("rexview_open.lua").exists());
 }
 
+#[test]
+fn a_refresh_brings_rexs_action_up_to_date_and_leaves_anything_else_alone() {
+    let config = TempDir::new().unwrap();
+    let bin = TempDir::new().unwrap();
+    let rex = fake_rex(bin.path());
+    let action = config.path().join("rexview_open.lua");
+    let reloads = || std::fs::read_to_string(bin.path().join("calls")).unwrap_or_default();
+
+    // Without rexview in Rex, nothing is written.
+    let output = rexview(config.path(), &rex, &["install", "--refresh"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(std::fs::read_dir(config.path()).unwrap().next().is_none());
+    assert_eq!(reloads(), "");
+
+    // An older action keeps the rexview it runs and gets this rexview's code.
+    std::fs::write(
+        &action,
+        "-- rexview writes this file. Do not edit it.\nlocal BIN = \"/old/rexview\"\nold()\n",
+    )
+    .unwrap();
+    let output = rexview(config.path(), &rex, &["install", "--refresh"]);
+    assert!(output.status.success(), "{output:?}");
+    let refreshed = read(&action);
+    assert!(refreshed.contains("local BIN = \"/old/rexview\"\n"), "{refreshed}");
+    assert!(refreshed.contains("rexview_toggle") && !refreshed.contains("old()"), "{refreshed}");
+    assert_eq!(reloads().matches("config reload").count(), 1);
+
+    // Up to date, it isn't written or reloaded again.
+    let output = rexview(config.path(), &rex, &["install", "--refresh"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(read(&action), refreshed);
+    assert_eq!(reloads().matches("config reload").count(), 1);
+
+    // A file of the reviewer's own stays as it is, even one that names a rexview.
+    let mine = "-- mine\nlocal BIN = \"/mine\"\n";
+    std::fs::write(&action, mine).unwrap();
+    let output = rexview(config.path(), &rex, &["install", "--refresh"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(read(&action), mine);
+}
+
 /// Runs rexview with `REX_CONFIG` at `init` itself.
 fn rexview_with_init(init: &Path, rex: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rexview"));
