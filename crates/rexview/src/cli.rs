@@ -80,7 +80,8 @@ pub struct Cli {
 
 impl Cli {
     /// Whether the walkthrough setting asks for a walkthrough, as it does for Rex's toggle.
-    fn setting_asks(&self, config: &Config) -> bool {
+    /// When no agent can write it, the review opens without one and says so.
+    pub fn setting_asks(&self, config: &Config) -> bool {
         self.by_setting && self.walkthrough_file.is_none() && config.walkthrough()
     }
 
@@ -90,12 +91,6 @@ impl Cli {
         agent_available: impl FnOnce() -> bool,
     ) -> bool {
         self.walkthrough || (self.setting_asks(config) && agent_available())
-    }
-
-    /// Whether the setting asks for a walkthrough that no agent can write, which the review
-    /// then says, since it opens without one.
-    pub fn misses_agent(&self, config: &Config, agent_available: impl FnOnce() -> bool) -> bool {
-        !self.walkthrough && self.setting_asks(config) && !agent_available()
     }
 }
 
@@ -131,33 +126,25 @@ mod tests {
     }
 
     #[test]
-    fn the_setting_writes_a_walkthrough_only_for_rexs_toggle() {
-        let writes = |args: &[&str], config: &str, agent_available: bool| {
-            parse(args)
-                .unwrap()
-                .writes_walkthrough(&crate::config::parse(config).unwrap(), || agent_available)
-        };
-        assert!(!writes(&[], "{}", true));
-        assert!(writes(&["-w"], r#"{"walkthrough": false}"#, false));
-        assert!(writes(&["--by-setting"], "{}", true));
-        assert!(!writes(&["--by-setting"], "{}", false));
-        assert!(!writes(&["--by-setting"], r#"{"walkthrough": false}"#, true));
-        assert!(!writes(&["--by-setting", "--walkthrough-file", "w.json"], "{}", true));
-    }
-
-    #[test]
-    fn rexs_toggle_says_when_no_agent_can_write_the_walkthrough_it_asks_for() {
-        let misses = |args: &[&str], config: &str, agent_available: bool| {
-            parse(args)
-                .unwrap()
-                .misses_agent(&crate::config::parse(config).unwrap(), || agent_available)
-        };
-        assert!(misses(&["--by-setting"], "{}", false));
-        assert!(!misses(&["--by-setting"], "{}", true));
-        assert!(!misses(&["--by-setting"], r#"{"walkthrough": false}"#, false));
-        assert!(!misses(&["--by-setting", "--walkthrough-file", "w.json"], "{}", false));
-        // Typed without -w, a review asks for none.
-        assert!(!misses(&[], "{}", false));
+    fn the_setting_writes_a_walkthrough_only_for_rexs_toggle_and_says_when_no_agent_can() {
+        // The arguments, the config, whether an agent is installed, and whether a walkthrough
+        // is written and whether the review says it can't be.
+        let cases: [(&[&str], &str, bool, bool, bool); 8] = [
+            (&[], "{}", true, false, false),
+            (&[], "{}", false, false, false),
+            (&["-w"], r#"{"walkthrough": false}"#, false, true, false),
+            (&["--by-setting"], "{}", true, true, false),
+            (&["--by-setting"], "{}", false, false, true),
+            (&["--by-setting", "-w"], "{}", false, true, false),
+            (&["--by-setting"], r#"{"walkthrough": false}"#, false, false, false),
+            (&["--by-setting", "--walkthrough-file", "w.json"], "{}", false, false, false),
+        ];
+        for (args, config, agent_available, writes, says) in cases {
+            let (cli, config) = (parse(args).unwrap(), crate::config::parse(config).unwrap());
+            let wrote = cli.writes_walkthrough(&config, || agent_available);
+            let said = cli.setting_asks(&config) && !wrote;
+            assert_eq!((wrote, said), (writes, says), "{args:?} {agent_available}");
+        }
     }
 
     #[test]

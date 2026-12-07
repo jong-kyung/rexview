@@ -101,11 +101,10 @@ async fn run(cli: Cli) -> Result<()> {
     let location = config::location();
     let config = location.as_deref().map(config::load).transpose()?.unwrap_or_default();
     let options = Options { show_whitespace: config.show_whitespace };
-    let agent_available = || agent::Agent::any_available(agent::available);
-    let walkthrough = cli.writes_walkthrough(&config, agent_available);
-    let notice = cli.misses_agent(&config, agent_available).then(|| {
-        "No walkthrough, since Codex, Claude Code, and pi aren't on this terminal's PATH."
-            .to_owned()
+    let walkthrough =
+        cli.writes_walkthrough(&config, || agent::Agent::any_available(agent::available));
+    let notice = (cli.setting_asks(&config) && !walkthrough).then(|| {
+        "No walkthrough, since rexview finds none of Codex, Claude Code, and pi.".to_owned()
     });
     let (state, source) = if walkthrough {
         read_walkthrough_state(&target.repo, target.source.as_ref(), options).await?

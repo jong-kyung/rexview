@@ -15,13 +15,19 @@ local function process(id)
   return must(rex.block.call(TERM, "process", { block_id = id }))
 end
 
--- The blocks this action opened that still run rexview.
+-- The shells a block runs rexview through, which are in front while their interactive
+-- startup files run, before rexview starts.
+local SHELLS = { zsh = true, bash = true, fish = true, sh = true, dash = true, nu = true }
+
+-- The blocks this action opened that run rexview, or still start it.
 local function opened()
   local ids = {}
   for _, b in ipairs(must(rex.session.list_blocks{}).blocks or {}) do
     if b.creator_name == TERM and b.label == LABEL then
       local fg = process(b.block_id).foreground
-      if fg ~= nil and fg.name == "rexview" then table.insert(ids, b.block_id) end
+      if fg ~= nil and (fg.name == "rexview" or SHELLS[fg.name]) then
+        table.insert(ids, b.block_id)
+      end
     end
   end
   return ids
@@ -164,40 +170,35 @@ local function open(ctx, opts, words, by_setting)
   -- EDITOR and the PATH the agents are on, which interactive takes from ~/.zshrc and the
   -- like too. A rexview that fails within a minute, such as outside a repository, leaves
   -- its terminal open, so the error can be read.
-  local function node(interactive)
-    return rex.layout.block{
-      flavor = TERM .. ".shell",
-      label = LABEL,
-      options = {
-        command = command,
-        cwd = cwd,
-        interactive = interactive,
-        exit = { quick_exit_threshold_ms = 60000 },
-      },
-    }
-  end
-  local function create(layout)
-    if opts.placement == "tab" then
-      return rex.session.new_window{ window_label = LABEL, layout = layout }
-    elseif opts.placement == "overlay" then
-      return rex.session.new_layer{
-        bounds = { 0.04, 0.04, 0.92, 0.92 },
-        layout = layout,
-        focus = true,
-      }
-    end
-    return rex.session.new_split{
-      anchor_id = ctx.block_id,
-      direction = DIRECTIONS[opts.direction],
-      side = "after",
-      ratio = 0.5,
+  -- A Rex too old to know interactive passes it over, as it does any option it doesn't
+  -- know.
+  local node = rex.layout.block{
+    flavor = TERM .. ".shell",
+    label = LABEL,
+    options = {
+      command = command,
+      cwd = cwd,
+      interactive = true,
+      exit = { quick_exit_threshold_ms = 60000 },
+    },
+  }
+  if opts.placement == "tab" then
+    return must(rex.session.new_window{ window_label = LABEL, layout = node })
+  elseif opts.placement == "overlay" then
+    return must(rex.session.new_layer{
+      bounds = { 0.04, 0.04, 0.92, 0.92 },
+      layout = node,
       focus = true,
-      layout = layout,
-    }
+    })
   end
-  -- A Rex too old to know interactive refuses it, and rexview opens without it.
-  local s = create(node(true))
-  if s == nil then s = must(create(node(nil))) end
+  local s = must(rex.session.new_split{
+    anchor_id = ctx.block_id,
+    direction = DIRECTIONS[opts.direction],
+    side = "after",
+    ratio = 0.5,
+    focus = true,
+    layout = node,
+  })
   if opts.placement == "zoomed" then
     must(rex.session.zoom_block{ block_id = s.block_ids[1], zoom = true })
   end
