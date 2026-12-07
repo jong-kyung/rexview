@@ -156,6 +156,13 @@ pub fn upgrade(version: Option<&str>, check: bool) -> Result<()> {
     replace(&agent, &release, &version, &running.file)?;
     let direction = if version > current { "Upgraded" } else { "Downgraded" };
     println!("{direction} rexview from {current} to {version}.");
+    // The new rexview has Rex's action as it goes with it, and an older one can't do this.
+    if version > current {
+        let refreshed = Command::new(&running.file).args(["install", "--refresh"]).status();
+        if !refreshed.is_ok_and(|status| status.success()) {
+            eprintln!("Run `rexview install` to bring Rex's action up to date.");
+        }
+    }
     Ok(())
 }
 

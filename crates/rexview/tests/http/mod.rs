@@ -82,7 +82,10 @@ pub fn serve_release_reporting(
 ) {
     let dir = tempfile::TempDir::new().unwrap();
     let rexview = dir.path().join("rexview");
-    std::fs::write(&rexview, format!("#!/bin/sh\necho rexview {reports}\n")).unwrap();
+    // It notes how it is run, for the test that asks.
+    let note = "[ -z \"$REXVIEW_TEST_CALLS\" ] || echo \"$*\" >> \"$REXVIEW_TEST_CALLS\"";
+    let says = format!("if [ \"$1\" = --version ]; then echo rexview {reports}; fi");
+    std::fs::write(&rexview, format!("#!/bin/sh\n{note}\n{says}\n")).unwrap();
     std::fs::set_permissions(&rexview, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .unwrap();
     let packed = std::process::Command::new("tar")

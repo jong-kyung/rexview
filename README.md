@@ -28,7 +28,7 @@ The script checks the download against its checksum. `REXVIEW_INSTALL_DIR` sets 
 
 ### Upgrading
 
-`rexview upgrade` replaces rexview with its latest release, after checking the download against its checksum. `rexview upgrade 0.1.0` installs that release instead, and `rexview upgrade --check` only says whether a newer one is out. A rexview that Homebrew installed upgrades with `brew upgrade jong-kyung/tap/rexview`, which `rexview upgrade` points to.
+`rexview upgrade` replaces rexview with its latest release, after checking the download against its checksum, and brings the action `rexview install` added to Rex up to date with it. `rexview upgrade 0.1.0` installs that release instead, and `rexview upgrade --check` only says whether a newer one is out. A rexview that Homebrew installed upgrades with `brew upgrade jong-kyung/tap/rexview`, which `rexview upgrade` points to.
 
 Once a day, rexview also looks for a newer release while you review, and the bottom line says when one is out. Set `REXVIEW_NO_UPDATE_CHECK=1` to turn that off.
 

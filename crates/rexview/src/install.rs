@@ -229,8 +229,7 @@ pub fn install() -> Result<()> {
     std::fs::create_dir_all(directory)
         .with_context(|| format!("Could not create {}", directory.display()))?;
 
-    let header = format!("{ACTION_MARK} Do not edit it. Your settings are in rexview.lua.\n");
-    let code = format!("{header}local BIN = {}\n{ACTION_LUA}", quote(&bin.to_string_lossy()));
+    let code = action_code(&format!("local BIN = {}", quote(&bin.to_string_lossy())));
     write(&action, &code)?;
     println!("wrote {}", action.display());
 
@@ -256,6 +255,33 @@ pub fn install() -> Result<()> {
     );
     write_config()?;
     install_skills(true)
+}
+
+/// Rex's action, running the rexview its `bin` line names.
+fn action_code(bin: &str) -> String {
+    format!("{ACTION_MARK} Do not edit it. Your settings are in rexview.lua.\n{bin}\n{ACTION_LUA}")
+}
+
+/// Writes Rex's action anew with this rexview's code, keeping the rexview it runs, when
+/// rexview install put it there. An upgrade runs it with the rexview it installed, since
+/// the one that upgrades has the old code.
+pub fn refresh() -> Result<()> {
+    let action = beside(&init_path()?, ACTION);
+    let text = read(&action)?;
+    // Missing, or the reviewer's own.
+    if text.is_empty() || !ours(&text, ACTION_MARK) {
+        return Ok(());
+    }
+    let Some(bin) = text.lines().find(|line| line.starts_with("local BIN = ")) else {
+        return Ok(());
+    };
+    let code = action_code(bin);
+    if code != text {
+        write(&action, &code)?;
+        println!("updated {}", action.display());
+        reload();
+    }
+    Ok(())
 }
 
 fn and_list(names: &[&str]) -> String {
